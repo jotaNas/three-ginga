@@ -4,7 +4,21 @@ Characters that do not walk through each other, for [three.js](https://threejs.o
 
 ![The same salsa twice. On the left, without three-ginga, a red hand is inside the body of the partner. On the right, with it, the hand rests on the back.](docs/salsa.gif)
 
-*Two people dancing salsa, recorded together and played on two mannequins, at half speed. Red is what is inside the other body. Try it: `demo/salsa.html`.*
+*Two people dancing salsa, recorded together and played on two mannequins, at half speed. Red is what is inside the other body.*
+
+## Try it in the browser
+
+| Demo | What you see |
+|---|---|
+| **[Salsa](https://jotanas.github.io/three-ginga/demo/salsa.html)** | Two dancers, with and without contact, side by side |
+| **[Hands](https://jotanas.github.io/three-ginga/demo/hands.html)** | Handshake, high five, fingers interlaced, arms crossed, helping somebody up |
+| **[Crowd](https://jotanas.github.io/three-ginga/demo/)** | Twelve people in lanes that are too tight. Turn the contact off and on |
+
+![Handshake, high five, arms crossed, hand in hand with the fingers interlaced, helping somebody up and petting, each one with a close-up of the hands.](docs/hands.jpg)
+
+*Nobody animated these hands. The palms turn to each other and each finger closes until it touches.*
+
+## What it does
 
 Physics engines keep a character out of the walls with one capsule around the whole body. Arms and legs come from animation clips, and clips know nothing about the person standing next to them. So hands go through chests.
 
@@ -14,6 +28,7 @@ three-ginga is a thin layer that runs after your animations and before the rende
 - **Inertia.** A change of clip never makes a bone jump. Smooth motion goes through with no delay.
 - **Reach.** Puts a hand or a foot on a point in the world, such as a ball or a door handle.
 - **Hands.** A handshake, a high five, helping somebody up, arms crossed, a palm on the floor or on the hip: the palm turns, arrives on the surface and stays there.
+- **Kicks and punches.** The foot or the fist arrives on time, touches the surface without going in, and goes on.
 - **Planted feet.** A sole against a wall does not slide while the body breathes.
 - **Moves from a GIF.** Reads how a person moves in a GIF or video and plays it on any character.
 
@@ -175,8 +190,6 @@ if (kick.time <= 0 && !kick.done) launch(ball);
 if (kick.time > -0.13) ana.strike('rightFoot', { at: ball, radius: 0.11, time: kick.time, direction: aim, part: 'inside' });
 ```
 
-![A kick without and with strike(). Without it the foot goes into the ball. With it the foot touches the ball, the ball leaves and the leg goes on.](docs/strike.jpg)
-
 The limb and the trunk keep the speed of the animation, and with `at` the foot meets the surface at zero, goes on behind the ball and never comes back. The touch is solved on the final pose, with the foot already turned: measured before that, it came out 13 cm away in our tests. A fist stops on what it hits, unless `follow: true`. Without `at` it only lets the speed through.
 
 It does not make the kick. The animation has to bring the foot near the ball at about the right time.
@@ -276,7 +289,7 @@ The price: when the animation throws a hand into the body very fast, it can be a
 
 ## Hands
 
-![Handshake, high five, arms crossed, hand in hand with the fingers interlaced, helping somebody up and petting, each one with a close-up of the hands.](docs/hands.jpg)
+[See them moving](https://jotanas.github.io/three-ginga/demo/hands.html).
 
 Two hands that meet are not two bodies in the way of each other. Contact keeps them apart, so a hold does the opposite, in this order:
 
@@ -299,7 +312,7 @@ Measured on the salsa of the demo with `{ near: 0.12 }`, on the three.js Xbot, 1
 
 The animation alone has 90 sudden changes, 7 of them strong, and with contact only there are 119 and 13.
 
-The price: an arm is more than 4 cm inside its own body in 1.5% of the readings, where it was 0.6%. The animation alone has 15.7%. For a dance in which the arms wrap around the bodies, a higher `ease` gives less of it and more sudden changes. See `demo/hands.html`.
+The price: an arm is more than 4 cm inside its own body in 1.5% of the readings, where it was 0.6%. The animation alone has 15.7%. For a dance in which the arms wrap around the bodies, a higher `ease` gives less of it and more sudden changes. See the [hands demo](https://jotanas.github.io/three-ginga/demo/hands.html).
 
 ![Arms crossed against a wall, and sitting with a hand on the floor. On the left, the animation alone. On the right, the palm on the arm, the sole on the wall and the hand flat on the floor.](docs/touch.jpg)
 

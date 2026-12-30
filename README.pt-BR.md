@@ -16,6 +16,14 @@ A three-ginga é uma camada fina que roda depois das animações e antes de dese
 
 Só depende do three.js.
 
+## Veja no navegador
+
+- **[Salsa](https://jotanas.github.io/three-ginga/demo/salsa.html):** duas pessoas dançando, com e sem contato, lado a lado
+- **[Mãos](https://jotanas.github.io/three-ginga/demo/hands.html):** aperto de mão, dedos entrelaçados, braços cruzados, ajudar a levantar
+- **[Multidão](https://jotanas.github.io/three-ginga/demo/):** doze pessoas em faixas apertadas; ligue e desligue o contato
+
+![Aperto de mão, toca aqui, braços cruzados, mãos dadas com os dedos entrelaçados, ajudar a levantar e fazer carinho, cada um com um close das mãos.](docs/hands.jpg)
+
 [Read in English](README.md)
 
 ![A mesma salsa duas vezes. À esquerda, sem a three-ginga, a mão em vermelho está dentro do corpo do par. À direita, com ela, a mão fica apoiada nas costas.](docs/salsa.gif)
@@ -85,7 +93,7 @@ ginga.plant(leo, 'rightFoot', { at, normal, toes });                     // sola
 
 Com `ground` ligado, nenhuma mão passa para baixo do chão.
 
-No `hold`, as palmas viram uma para a outra, se encontram onde os dois braços alcançam, e cada dedo fecha até encostar. Se os braços não alcançam, solta sozinho e volta quando der. Na salsa da demonstração, com `near: 0.12`, as mãos dadas ficam encostadas em todos os quadros medidos, e um dedo entra mais de 6 mm na outra mão em 11% deles. Veja `demo/hands.html`.
+No `hold`, as palmas viram uma para a outra, se encontram onde os dois braços alcançam, e cada dedo fecha até encostar. Se os braços não alcançam, solta sozinho e volta quando der. Na salsa da demonstração, com `near: 0.12`, as mãos dadas ficam encostadas em todos os quadros medidos, e um dedo entra mais de 6 mm na outra mão em 11% deles. Veja a [demonstração das mãos](https://jotanas.github.io/three-ginga/demo/hands.html).
 
 ## O braço contra o próprio corpo
 
