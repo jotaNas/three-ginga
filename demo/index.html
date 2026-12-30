@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: a crowd that does not walk through itself</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe5ea; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block }
+  form { position: fixed; left: 16px; top: 16px; display: grid; gap: 10px; background: #fff; padding: 14px 16px; border-radius: 6px }
+  label { display: flex; gap: 8px; align-items: center; cursor: pointer }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: #1446b4 }
+  output { font-variant-numeric: tabular-nums; color: #4a5766 }
+</style>
+<form>
+  <label><input type="checkbox" id="contact" checked> Contact</label>
+  <label><input type="checkbox" id="self" checked> Self-contact</label>
+  <label><input type="checkbox" id="inertia" checked> Inertia</label>
+  <label><input type="checkbox" id="slow"> Slow motion</label>
+  <output id="info">Loading…</output>
+</form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { Ginga } from '../src/index.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+const COLOURS = ['#1446b4', '#ffc61a', '#d8362a', '#2f9a86', '#7a40b0', '#ef8a2a', '#35303a', '#e0709a'];
+const COUNT = Number(new URLSearchParams(location.search).get('n')) || 12;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe5ea');
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 60);
+camera.position.set(2.6, 1.9, 3.9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.9, 0);
+controls.update();
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a94a0', 2.2));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.6);
+sun.position.set(3, 6, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#c9d1d8' }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const ginga = new Ginga({ ground: 0 });
+const people = [];
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+const clip = (name) => gltf.animations.find((a) => a.name === name);
+for (let i = 0; i < COUNT; i++) {
+  const model = clone(gltf.scene);
+  const material = new THREE.MeshStandardMaterial({ color: COLOURS[i % COLOURS.length], roughness: 0.75 });
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = material;
+    o.castShadow = true;
+    o.frustumCulled = false;
+  });
+  scene.add(model);
+  const mixer = new THREE.AnimationMixer(model);
+  const walk = mixer.clipAction(clip('walk')).play();
+  walk.time = i * 0.37;
+  people.push({ model, mixer, body: ginga.add(model), index: i });
+}
+
+/** Narrow lanes, neighbours in opposite directions: 40 cm from one line of walkers to the next, less than the width of two pairs of shoulders. */
+const LANES = Math.max(2, Math.round(COUNT / 3));
+function walk(person, time) {
+  const lane = person.index % LANES;
+  const way = lane % 2 ? 1 : -1;
+  const lap = 7.2;
+  const travelled = time * 1.35 + (Math.floor(person.index / LANES) / 3) * lap + lane * 0.9;
+  const x = ((travelled % lap) - lap / 2) * way;
+  if (Math.abs(x - person.model.position.x) > lap / 2) person.body.teleport();
+  person.model.position.set(x, 0, (lane - (LANES - 1) / 2) * 0.4);
+  person.model.rotation.y = (way * Math.PI) / 2;
+}
+
+const info = document.getElementById('info');
+const on = (id) => document.getElementById(id).checked;
+let time = 0;
+function frame(dt) {
+  time += dt;
+  for (const p of people) {
+    walk(p, time);
+    p.mixer.update(dt);
+  }
+  ginga.options.contact = on('contact');
+  ginga.options.self = on('self');
+  ginga.options.inertia = on('inertia');
+  const start = performance.now();
+  ginga.update(dt);
+  const spent = performance.now() - start;
+  frame.ms = (frame.ms ?? spent) * 0.95 + spent * 0.05;
+  let worst = 0;
+  for (let i = 0; i < people.length; i++)
+    for (let j = i + 1; j < people.length; j++)
+      if (people[i].model.position.distanceTo(people[j].model.position) < 1.6) worst = Math.max(worst, people[i].body.overlap(people[j].body));
+  frame.worst = worst;
+  info.textContent = `${people.length} people, deepest overlap ${(worst * 100).toFixed(1)} cm, ${frame.ms.toFixed(2)} ms`;
+}
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const clock = new THREE.Clock();
+if (!location.search.includes('manual')) renderer.setAnimationLoop(() => {
+  frame(Math.min(clock.getDelta(), 0.05) * (on('slow') ? 0.2 : 1));
+  renderer.render(scene, camera);
+});
+Object.assign(window, { demo: { frame, renderer, scene, camera, people, ginga, controls } });
+</script>
+</html>

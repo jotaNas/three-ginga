@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: hands that meet</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe5ea; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block }
+  output { position: fixed; top: 18px; left: 20px; font-size: clamp(18px, 2.6vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums }
+  form { position: fixed; left: 20px; right: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center }
+  button { font: inherit; min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: #fff; color: inherit; cursor: pointer }
+  button[aria-pressed=true] { background: #1446b4; color: #fff }
+  label { display: flex; gap: 8px; align-items: center; min-height: 44px; cursor: pointer }
+  input { width: 20px; height: 20px; accent-color: #1446b4 }
+</style>
+<output id="out">Loading…</output>
+<form id="menu"><label><input type="checkbox" id="on" checked> Hands meet</label></form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { Ginga } from '../src/index.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+const LOOP = 5;
+/** The same direction the whole time. */
+const still = (d) => [[0, d]];
+const DOWN = { UpperArm: still([0.18, -1, 0]), LowerArm: still([0.08, -1, 0.2]) };
+const arm = (side, part) => Object.fromEntries(Object.entries(part).map(([k, t]) => [side + k, t]));
+const standing = { leftUpperLeg: still([0.08, -1, 0]), rightUpperLeg: still([0.08, -1, 0]), leftLowerLeg: still([0.02, -1, -0.04]), rightLowerLeg: still([0.02, -1, -0.04]), air: [[0, 0]], ...arm('left', DOWN), ...arm('right', DOWN) };
+const shake = { ...standing, ...arm('right', { UpperArm: [[0, [0.18, -1, 0]], [1, [0.12, -1, 0.35]], [3.4, [0.12, -1, 0.35]], [4.2, [0.18, -1, 0]]], LowerArm: [[0, [0.08, -1, 0.2]], [1, [-0.05, -0.1, 1]], [3.4, [-0.05, -0.1, 1]], [4.2, [0.08, -1, 0.2]]] }) };
+const five = { ...standing, ...arm('right', { UpperArm: [[0, [0.18, -1, 0]], [1, [0.5, 0.1, -0.1]], [1.5, [0.25, 0.35, 0.8]], [1.9, [0.4, 0.1, 0.3]], [2.8, [0.18, -1, 0]]], LowerArm: [[0, [0.08, -1, 0.2]], [1, [0.1, 1, -0.1]], [1.5, [-0.1, 0.9, 0.5]], [1.9, [0, 1, 0]], [2.8, [0.08, -1, 0.2]]] }) };
+const side = (s) => ({ ...standing, ...arm(s, { UpperArm: still([0.35, -1, 0.05]), LowerArm: still([0.3, -1, 0.25]) }) });
+const pull = { ...standing, chest: [[0, [0, 1, 0.1]], [1.2, [0, 1, 0.55]], [2, [0, 1, 0.5]], [3.2, [0, 1, 0]]], leftUpperLeg: [[0, [0.1, -1, 0.1]], [1.2, [0.12, -0.9, 0.45]], [3.2, [0.08, -1, 0]]], leftLowerLeg: [[0, [0, -1, 0]], [1.2, [0, -1, -0.25]], [3.2, [0, -1, 0]]], ...arm('right', { UpperArm: [[0, [0.18, -1, 0]], [1.1, [0.05, -0.9, 0.7]], [3.2, [0.1, -1, 0.3]], [4.2, [0.18, -1, 0]]], LowerArm: [[0, [0.08, -1, 0.2]], [1.1, [0, -0.8, 0.7]], [3.2, [0, -0.2, 1]], [4.2, [0.08, -1, 0.2]]] }) };
+const rise = { air: [[0, 0]], chest: [[0, [0, 1, -0.25]], [1.4, [0, 1, 0]], [2.4, [0, 1, 0.45]], [3.2, [0, 1, 0]]], leftUpperLeg: [[0, [0.15, 0.55, 1]], [1.4, [0.15, 0.55, 1]], [2.4, [0.1, -0.5, 0.9]], [3.2, [0.08, -1, 0]]], rightUpperLeg: [[0, [0.15, 0.35, 1]], [1.4, [0.15, 0.45, 1]], [2.4, [0.1, -0.5, 0.8]], [3.2, [0.08, -1, 0]]], leftLowerLeg: [[0, [0, -1, 0.35]], [2.4, [0, -1, -0.35]], [3.2, [0, -1, 0]]], rightLowerLeg: [[0, [0, -0.7, 0.8]], [2.4, [0, -1, -0.35]], [3.2, [0, -1, 0]]], ...arm('left', DOWN), leftUpperArm: [[0, [0.4, -0.8, -0.6]], [2, [0.4, -0.8, -0.5]], [3, [0.18, -1, 0]]], ...arm('right', { UpperArm: [[0, [0.3, -1, 0.2]], [1.1, [0.1, 0.2, 1]], [2.6, [0.1, -0.4, 1]], [3.4, [0.1, -1, 0.3]], [4.2, [0.18, -1, 0]]], LowerArm: [[0, [0.1, -0.8, 0.6]], [1.1, [0, 0.4, 1]], [3.4, [0, -0.2, 1]], [4.2, [0.08, -1, 0.2]]] }) };
+const pet = { air: [[0, 0]], chest: still([0, 1, 0.45]), head: still([-0.3, 0.7, 0.6]), leftUpperLeg: still([0.12, -0.25, 1]), leftLowerLeg: still([0, -1, -0.1]), rightUpperLeg: still([0.12, -1, 0.05]), rightLowerLeg: still([0, -0.15, -1]), ...arm('left', { UpperArm: still([0.15, -0.8, 0.5]), LowerArm: still([-0.3, -0.5, 0.9]) }), ...arm('right', { UpperArm: still([0.4, -0.8, 0.3]), LowerArm: still([0.1, -0.5, 0.9]) }) };
+
+const crossed = { ...standing, leftUpperArm: still([0.12, -1, 0.42]), leftLowerArm: still([-1, 0.05, 0.42]), rightUpperArm: still([0.2, -1, 0.62]), rightLowerArm: still([-1, 0.12, 0.2]) };
+const wall = { ...crossed, rightUpperLeg: still([0.1, -0.75, 0.75]), rightLowerLeg: still([0, -0.45, -1]) };
+const sit = { air: [[0, 0]], chest: still([0, 0.75, -0.85]), head: still([0, 1, 0.1]), leftUpperLeg: still([0.2, 0.85, 1]), leftLowerLeg: still([0, -1, 0.3]), rightUpperLeg: still([0.15, 0.1, 1]), rightLowerLeg: still([0, -0.35, 1]), leftUpperArm: still([0.45, -1, -0.25]), leftLowerArm: still([0.1, -1, -0.12]), rightUpperArm: still([0.45, -1, -0.25]), rightLowerArm: still([0.1, -1, -0.12]) };
+const forward = new THREE.Vector3(0, 0, 1);
+
+/** a and b: move, x, z and turn of each character. `join`: when the hands are together, and how. */
+const SCENES = {
+  Handshake: { a: [shake, 0, -0.36, 0], b: [shake, 0, 0.36, Math.PI], join: [0.7, 3.4], hands: ['rightHand', 'rightHand'], options: { grip: 1, clasp: true, pumps: 2, fadeIn: 0.45, fadeOut: 0.35 } },
+  'High five': { a: [five, 0.1, -0.42, 0], b: [five, -0.1, 0.42, Math.PI], join: [1.3, 1.55], hands: ['rightHand', 'rightHand'], options: { fadeIn: 0.14, fadeOut: 0.2 } },
+  'Hand in hand': { a: [side('left'), 0, 0.34, Math.PI / 2], b: [side('right'), 0, -0.34, Math.PI / 2], join: [0.4, 4.4], hands: ['leftHand', 'rightHand'], options: { lace: true, fadeIn: 0.5, fadeOut: 0.4 } },
+  'Helping up': { a: [pull, 0, -0.5, 0], b: [rise, 0, 0.4, Math.PI], join: [0.8, 3.5], hands: ['rightHand', 'rightHand'], options: { grip: 0.7, wrist: 1.4 } },
+  'Arms folded': { a: [side('left'), 0, 0, 0], join: [0.6, 4.2], rest: () => [ginga.crossArms(ana)] },
+  'Arms crossed': { a: [wall, 0, 0, 0], join: [0.3, 9], rest: () => [ginga.touch(ana, 'rightHand', 'leftUpperArm', { along: 0.7, side: forward, grip: 0.7 }), ginga.touch(ana, 'leftHand', 'body', { grip: 0.3 }), ginga.plant(ana, 'rightFoot', { at: new THREE.Vector3(-0.1, 0.42, -0.24), normal: forward, toes: new THREE.Vector3(0, -1, 0) })] },
+  'Hands on the ground': { a: [sit, 0, 0.1, 0], join: [0.3, 9], rest: () => [ginga.touch(ana, 'rightHand', 'ground', { near: 0.4 }), ginga.touch(ana, 'leftHand', 'ground', { near: 0.4 })] },
+  Petting: { a: [pet, 0, -0.45, 0], join: [0.3, 4.6], hands: ['rightHand'], options: { radius: 0.13, grip: 0.25 } },
+};
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: location.search.includes('manual') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe5ea');
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a94a0', 2.2));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.6);
+sun.position.set(3, 6, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3 });
+const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#c9d1d8' }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(sun, floor);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
+const controls = new OrbitControls(camera, renderer.domElement);
+
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+const ginga = new Ginga({ ground: 0 });
+const [ana, leo] = ['#1446b4', '#ffc61a'].map((color) => {
+  const model = clone(gltf.scene);
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+  model.traverse((o) => {
+    if (o.isMesh) Object.assign(o, { material, castShadow: true, frustumCulled: false });
+  });
+  scene.add(model);
+  model.updateMatrixWorld(true);
+  return ginga.add(model);
+});
+// Something round to pet.
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.13, 32, 24), new THREE.MeshStandardMaterial({ color: '#c8803c', roughness: 0.9 }));
+ball.castShadow = true;
+scene.add(ball);
+const stroke = new THREE.Vector3();
+// Something to lean on.
+const panel = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.1, 0.1), new THREE.MeshStandardMaterial({ color: '#b9c4cd' }));
+panel.position.set(0, 1.05, -0.29);
+panel.castShadow = panel.receiveShadow = true;
+scene.add(panel);
+
+let current;
+let hold = null;
+let rests = null;
+let time = 0;
+const on = document.getElementById('on');
+const out = document.getElementById('out');
+const buttons = Object.keys(SCENES).map((name) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = name;
+  b.onclick = () => choose(name);
+  document.getElementById('menu').append(b);
+  return b;
+});
+function choose(name) {
+  current = SCENES[name];
+  buttons.forEach((b) => b.setAttribute('aria-pressed', b.textContent === name));
+  ball.visible = name === 'Petting';
+  leo.model.visible = leo.enabled = !!current.b;
+  panel.visible = name === 'Arms crossed';
+  ginga.holds.length = ginga.plants.length = 0;
+  ana.playing = null;
+  hold = rests = null;
+  time = 0;
+  for (const [body, set] of [[ana, current.a], [leo, current.b]]) {
+    if (!set) continue;
+    body.model.position.set(set[1], 0, set[2]);
+    body.model.rotation.y = set[3];
+    body.teleport();
+  }
+}
+function frame(dt) {
+  time += dt;
+  if (time > LOOP) time -= LOOP;
+  const [from, to] = current.join;
+  const wanted = on.checked && (time > from || (rests && to > LOOP)) && time < to;
+  if (current.rest) {
+    if (wanted && !rests) {
+      rests = current.rest();
+      hold = rests[0].over ?? rests[0];
+    }
+    else if (!wanted && rests) {
+      for (const r of rests) r.release();
+      hold = rests = null;
+    }
+  } else if (wanted && !hold) {
+    const [mine, theirs] = current.hands;
+    hold = current.b ? ginga.hold(ana, mine, leo, theirs, current.options) : ginga.touch(ana, mine, ball, { ...current.options, side: stroke });
+  } else if (!wanted && hold) {
+    hold.release();
+    hold = null;
+  }
+  ana.pose({ duration: LOOP, tracks: current.a[0] }, time);
+  if (current.b) leo.pose({ duration: LOOP, tracks: current.b[0] }, time);
+  ball.position.set(-0.16, 0.6 + 0.01 * Math.sin(time * 2.5), 0.06);
+  // The place where the palm lands goes back and forth: that is the stroke.
+  stroke.set(-0.1, 1, -0.35 + 0.55 * Math.sin(time * 3.8));
+  ginga.update(dt);
+  out.textContent = !hold ? (on.checked ? 'Hands apart' : 'Animation only') : hold.touching ? 'Touching' : `${(hold.distance * 100).toFixed(0)} cm to go`;
+}
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 0.8 ? 46 : 32;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+camera.position.set(3.1, 1.6, 1.1);
+controls.target.set(0, 0.95, 0);
+controls.update();
+choose('Handshake');
+const clock = new THREE.Clock();
+if (!location.search.includes('manual')) renderer.setAnimationLoop(() => {
+  frame(Math.min(clock.getDelta(), 0.05));
+  controls.update();
+  renderer.render(scene, camera);
+});
+Object.assign(window, { demo: { frame, choose, camera, controls, on, get hold() { return hold; }, get time() { return time; }, draw: () => renderer.render(scene, camera), ana, leo } });
+</script>
+</html>

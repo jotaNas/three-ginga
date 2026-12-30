@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: a salsa for two, with and without contact</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe5ea; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block }
+  .side { position: fixed; top: 0; width: 50%; box-sizing: border-box; padding: 18px 20px; pointer-events: none }
+  .side:nth-of-type(2) { left: 50% }
+  .side strong { display: block; font-size: clamp(18px, 2.6vw, 30px); line-height: 1.15 }
+  .side output { font-size: clamp(15px, 1.7vw, 20px); font-variant-numeric: tabular-nums }
+  .bad { color: #b3200f }
+  form { position: fixed; left: 20px; bottom: 16px; display: flex; gap: 18px }
+  label { display: flex; gap: 8px; align-items: center; cursor: pointer }
+  input { width: 20px; height: 20px; accent-color: #1446b4 }
+</style>
+<div class="side"><strong>Without three-ginga</strong><output id="off">Loading…</output></div>
+<div class="side"><strong>With three-ginga</strong><output id="on">Loading…</output></div>
+<form><label><input type="checkbox" id="marks" checked> Paint in red what is inside</label><label><input type="checkbox" id="slow"> Slow motion</label></form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { Ginga } from '../src/index.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+// Two people dancing, recorded together: subjects 60 and 61 of the CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu
+const { fps, people } = await (await fetch('salsa.json')).json();
+const { duration } = people[0].move;
+const START = 0.2;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: location.search.includes('manual') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.setScissorTest(true);
+document.body.prepend(renderer.domElement);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
+camera.position.set(1.3, 1.45, 3.75);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.95, 0);
+
+/** Shows, through everything, the part of a body that is inside the other one. */
+function inside() {
+  const uniforms = { from: { value: [] }, to: { value: [] } };
+  const material = new THREE.MeshBasicMaterial({ color: '#ff2a12', depthTest: false, transparent: true });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 place;').replace('#include <project_vertex>', '#include <project_vertex>\nplace = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 place;\nuniform vec4 from[15];\nuniform vec3 to[15];')
+      .replace('#include <map_fragment>', `
+        float deep = 0.0;
+        for (int i = 0; i < 15; i++) {
+          vec3 line = to[i] - from[i].xyz;
+          vec3 v = place - from[i].xyz;
+          float along = clamp(dot(v, line) / max(dot(line, line), 1e-8), 0.0, 1.0);
+          deep = max(deep, from[i].w - distance(v, line * along));
+        }
+        if (deep < 0.018) discard;`);
+  };
+  /** The capsules the library uses for the body. */
+  const read = (body) => {
+    body.contact.read();
+    const all = body.contact.capsules;
+    uniforms.from.value = all.map((c) => new THREE.Vector4(c.a.x, c.a.y, c.a.z, c.radius));
+    uniforms.to.value = all.map((c) => c.b);
+  };
+  return { material, read };
+}
+
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+const COLOURS = ['#1446b4', '#ffc61a'];
+const sides = [false, true].map((contact) => {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#dfe5ea');
+  scene.add(new THREE.HemisphereLight('#ffffff', '#8a94a0', 2.2));
+  const sun = new THREE.DirectionalLight('#fff4e0', 2.6);
+  sun.position.set(3, 6, 4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3 });
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#c9d1d8' }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(sun, floor);
+  // The same dance on both sides. The only difference is the contact.
+  const ginga = new Ginga({ ground: 0, contact, self: contact });
+  const bodies = people.map((_, i) => {
+    const model = clone(gltf.scene);
+    const material = new THREE.MeshStandardMaterial({ color: COLOURS[i], roughness: 0.7 });
+    model.traverse((o) => {
+      if (o.isMesh) Object.assign(o, { material, castShadow: true, frustumCulled: false });
+    });
+    scene.add(model);
+    model.updateMatrixWorld(true);
+    const body = ginga.add(model);
+    body.inside = inside();
+    const skins = [];
+    model.traverse((o) => o.isSkinnedMesh && skins.push(o));
+    body.marks = skins.map((o) => {
+      const mark = new THREE.SkinnedMesh(o.geometry, body.inside.material);
+      mark.bind(o.skeleton, o.bindMatrix);
+      mark.frustumCulled = false;
+      mark.renderOrder = 1;
+      o.parent.add(mark);
+      mark.position.copy(o.position);
+      mark.quaternion.copy(o.quaternion);
+      mark.scale.copy(o.scale);
+      return mark;
+    });
+    return body;
+  });
+  return { scene, ginga, bodies, out: document.getElementById(contact ? 'on' : 'off'), depth: 0, shown: 0 };
+});
+
+let time = START;
+const middle = new THREE.Vector3();
+function frame(dt) {
+  time += dt;
+  if (time > duration) {
+    time = START;
+    for (const s of sides) s.bodies.forEach((b) => b.teleport());
+  }
+  const at = Math.min(time * fps, people[0].place.length - 1.001);
+  const k = Math.floor(at);
+  middle.set(0, 0, 0);
+  for (const s of sides) {
+    s.bodies.forEach((b, i) => {
+      const [p, q] = [people[i].place[k], people[i].place[k + 1]];
+      b.model.position.set(p[0] + (q[0] - p[0]) * (at - k), 0, p[1] + (q[1] - p[1]) * (at - k));
+      b.pose(people[i].move, time);
+      middle.addScaledVector(b.model.position, 0.25);
+    });
+    s.ginga.update(dt);
+    s.scene.updateMatrixWorld(true);
+    s.depth = s.bodies[0].overlap(s.bodies[1]);
+    s.bodies.forEach((b, i) => {
+      b.inside.read(s.bodies[1 - i]);
+      for (const m of b.marks) m.visible = document.getElementById('marks').checked;
+    });
+    // The number stays long enough to be read.
+    s.shown = Math.max(s.depth, s.shown - dt * 0.6);
+    s.out.textContent = s.shown > 0.01 ? `${Math.round(s.shown * 100)} cm inside each other` : 'not inside each other';
+    s.out.className = s.shown > 0.03 ? 'bad' : '';
+  }
+  // The camera follows the couple, gently.
+  const move = middle.setY(0.95).sub(controls.target).multiplyScalar(1 - Math.exp(-dt * 3));
+  controls.target.add(move);
+  camera.position.add(move);
+  controls.update();
+}
+function draw() {
+  const w = innerWidth / 2;
+  sides.forEach((s, i) => {
+    renderer.setViewport(i * w, 0, w, innerHeight);
+    renderer.setScissor(i * w, 0, w, innerHeight);
+    renderer.render(s.scene, camera);
+  });
+}
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / 2 / innerHeight;
+  // Narrow halves need to step back to fit two people.
+  camera.fov = camera.aspect < 0.8 ? 46 : 32;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const clock = new THREE.Clock();
+if (!location.search.includes('manual')) renderer.setAnimationLoop(() => {
+  frame(Math.min(clock.getDelta(), 0.05) * (document.getElementById('slow').checked ? 0.25 : 1));
+  draw();
+});
+Object.assign(window, { demo: { frame, draw, sides, camera, controls, get time() { return time; }, set time(t) { time = t; }, duration } });
+</script>
+</html>

@@ -1,0 +1,73 @@
+{
+  "name": "three-ginga",
+  "version": "0.13.0",
+  "description": "Characters that do not walk through each other. Body-to-body contact, pose inertia, reach, and moves read from a GIF, for any humanoid rig in three.js.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./react": {
+      "types": "./src/react.d.ts",
+      "default": "./src/react.js"
+    }
+  },
+  "types": "./src/index.d.ts",
+  "files": [
+    "src",
+    "skills",
+    "README.md",
+    "README.pt-BR.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test",
+    "bench": "node bench/bench.mjs",
+    "demo": "npx http-server . -o /demo/"
+  },
+  "keywords": [
+    "three",
+    "threejs",
+    "animation",
+    "character",
+    "ik",
+    "inertialization",
+    "collision",
+    "crowd",
+    "game",
+    "mocap",
+    "retargeting",
+    "gif"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@react-three/fiber": ">=8",
+    "react": ">=18",
+    "three": ">=0.137.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "@react-three/fiber": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "@react-three/test-renderer": "^9.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.170.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jotaNas/three-ginga.git"
+  },
+  "homepage": "https://github.com/jotaNas/three-ginga#readme",
+  "bugs": {
+    "url": "https://github.com/jotaNas/three-ginga/issues"
+  }
+}
