@@ -93,13 +93,18 @@ export class Part {
     if (LIMBS[name]) {
       this.from = bones[part];
       this.to = bones[side + ENDS[name]];
-      this.radius = LIMBS[name] * body.scale;
+      this.usual = LIMBS[name];
     } else if (name === 'Knee') {
       this.from = this.to = bones[`${side}LowerLeg`];
-      this.radius = 0.062 * body.scale;
+      this.usual = 0.062;
     } else if (name === 'Thigh') this.outlines = self.outlines.filter((o) => o.bone === bones[`${side}UpperLeg`]);
     else if (name === 'head') this.outlines = self.outlines.filter((o) => o.bone === bones.head);
     else this.outlines = self.outlines.filter((o) => o.bone !== bones.head && !thighs.includes(o.bone));
+  }
+
+  /** From the bone to the skin, in the parts that are close to a cylinder. */
+  get radius() {
+    return this.usual * this.body.scale;
   }
 
   /** Metres of clothing over the skin: a fixed padding, or how far the cloth is at this very place. */

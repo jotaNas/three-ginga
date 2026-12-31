@@ -86,6 +86,10 @@ export class Plant {
   /** @internal */
   solve(step) {
     const o = this.options;
+    if (this.body.gone) {
+      this.phase = this.weight = 0;
+      return !this.released;
+    }
     if (!this.point) this.fix();
     at.copy(this.point);
     place.copy(this.turn);

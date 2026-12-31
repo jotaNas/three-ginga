@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: the same clap at 15 and at 60 frames per second</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe5ea; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block }
+  output { position: fixed; top: 18px; left: 20px; right: 20px; font-size: clamp(18px, 2.6vw, 28px); font-weight: 700; font-variant-numeric: tabular-nums }
+  output.bad { color: #b3200e }
+  form { position: fixed; left: 20px; right: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center }
+  fieldset { display: flex; gap: 2px; margin: 0; padding: 0; border: 0 }
+  button { font: inherit; min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: #fff; color: inherit; cursor: pointer }
+  button[aria-pressed=true] { background: #1446b4; color: #fff }
+  label { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 8px; background: #fff; cursor: pointer }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: #1446b4 }
+  input[type=range] { width: 180px; accent-color: #1446b4 }
+  #metres { white-space: nowrap }
+  [hidden] { display: none }
+</style>
+<output id="out">Loading…</output>
+<form id="menu">
+  <fieldset aria-label="Scene" id="scenes"></fieldset>
+  <fieldset aria-label="Frames per second" id="rates" data-for="High five"></fieldset>
+  <label data-for="High five"><input type="checkbox" id="swept" checked> Look between frames</label>
+  <label data-for="High five"><input type="checkbox" id="slow"> Slow motion</label>
+  <label data-for="Tall and short"><input type="checkbox" id="contact" checked> Contact</label>
+  <label data-for="Tall and short">Height of the yellow one <input type="range" id="height" min="1.1" max="2.3" step="0.01" value="1.3"> <span id="metres"></span></label>
+</form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { Ginga, solveTwoBone } from '../src/index.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+/** Metres between the two of them, and how far each hand goes past the middle: a high five that was not made for this distance. */
+const APART = 0.86;
+const PAST = 0.1;
+const ARM = ['mixamorigRightArm', 'mixamorigRightForeArm', 'mixamorigRightHand'];
+const $ = (id) => document.getElementById(id);
+const smooth = (x) => ((x = Math.min(1, Math.max(0, x))), x * x * (3 - 2 * x));
+const worldOf = (o, out = new THREE.Vector3()) => out.setFromMatrixPosition(o.matrixWorld);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: location.search.includes('manual') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe5ea');
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a94a0', 2.2));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.6);
+sun.position.set(3, 6, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3 });
+const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#c9d1d8' }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(sun, floor);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
+const controls = new OrbitControls(camera, renderer.domElement);
+
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+const idle = gltf.animations.find((a) => a.name === 'idle');
+const calm = idle.clone();
+calm.tracks = calm.tracks.filter((t) => !ARM.includes(t.name.split('.')[0]) && !/RightHand/.test(t.name));
+/** One half of a high five, for the right arm alone: up and back, a quick swing past the middle, and down. */
+function highFive() {
+  const model = clone(gltf.scene);
+  model.updateMatrixWorld(true);
+  const bones = ARM.map((n) => model.getObjectByName(n));
+  const rest = bones.map((b) => b.quaternion.clone());
+  const hand = bones[2].getWorldQuaternion(new THREE.Quaternion());
+  // In the pose of the file the hand points to the side with the palm down. Hanging, the fingers point down; raised, they point up and the palm ahead.
+  const [x, y, z] = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+  const basis = (a, b, c) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(a, b, c));
+  const up90 = basis(y.clone().negate(), z.clone().negate(), x);
+  const raised = up90.clone().multiply(hand);
+  const hanging = basis(y, x.clone().negate(), z).multiply(hand);
+  // It is the palm that has to get there, and not the wrist.
+  const reach = worldOf(model.getObjectByName('mixamorigRightHandMiddle1')).sub(worldOf(bones[2])).multiplyScalar(0.8).applyQuaternion(up90);
+  // The rest of the body stands as in the clip that plays under this one.
+  const mixer = new THREE.AnimationMixer(model);
+  mixer.clipAction(calm).play();
+  mixer.update(1);
+  const down = new THREE.Vector3(-0.27, 0.92, 0.06);
+  const back = new THREE.Vector3(-0.3, 1.66, 0.1);
+  const hit = new THREE.Vector3(0, 1.7, APART / 2 + PAST).sub(reach);
+  const [up, met, away, end] = [0.45, 0.67, 0.72, 1.3];
+  const at = (t) => {
+    if (t < up) return [down.clone().lerp(back, smooth(t / up)).add(new THREE.Vector3(0, 0, 0.18 * Math.sin((Math.PI * t) / up))), smooth(t / up)];
+    if (t < met) {
+      const u = (t - up) / (met - up);
+      const k = smooth(u / 0.9);
+      return [new THREE.Vector3(back.x + (hit.x - back.x) * k, back.y + (hit.y - back.y) * k, back.z + (hit.z - back.z) * u * u), 1];
+    }
+    // The hand comes back first, and then goes down by the side of the body.
+    const k = smooth((t - away) / (end - away));
+    const home = smooth((t - away) / (0.45 * (end - away)));
+    return [new THREE.Vector3(hit.x + (down.x - hit.x) * home - 0.1 * Math.sin(Math.PI * k), hit.y + (down.y - hit.y) * k, hit.z + (0.3 - hit.z) * home + (down.z - 0.3) * k), 1 - k];
+  };
+  const times = [];
+  const values = bones.map(() => []);
+  for (let t = 0; t <= 1.6; t += 1 / 120) {
+    bones.forEach((b, i) => b.quaternion.copy(rest[i]));
+    model.updateMatrixWorld(true);
+    const [point, raise] = at(t);
+    // First down, so that the elbow bends to where an elbow bends.
+    solveTwoBone(...bones, down);
+    solveTwoBone(...bones, point);
+    bones[2].quaternion.copy(bones[1].getWorldQuaternion(new THREE.Quaternion()).invert()).multiply(hanging.clone().slerp(raised, raise));
+    times.push(t);
+    bones.forEach((b, i) => values[i].push(...b.quaternion.toArray()));
+  }
+  return new THREE.AnimationClip('high five', 1.6, bones.map((b, i) => new THREE.QuaternionKeyframeTrack(`${b.name}.quaternion`, times, values[i])));
+}
+const five = highFive();
+
+const ginga = new Ginga({ ground: 0 });
+const people = ['#1446b4', '#ffc61a'].map((color) => {
+  const model = clone(gltf.scene);
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+  model.traverse((o) => {
+    if (o.isMesh) Object.assign(o, { material, castShadow: true, frustumCulled: false });
+  });
+  scene.add(model);
+  model.updateMatrixWorld(true);
+  const mixer = new THREE.AnimationMixer(model);
+  return { model, mixer, body: ginga.add(model), height: new THREE.Box3().setFromObject(model, true).max.y };
+});
+const palm = ({ body }, out) => worldOf(body.bones.rightHand, out).lerp(worldOf(body.bones.rightFinger), 0.7);
+
+let current;
+let fps = 60;
+let time = 0;
+let claps = 0;
+let wrong = 0;
+let swapped = false;
+const [p, q] = [new THREE.Vector3(), new THREE.Vector3()];
+function start() {
+  time = claps = wrong = 0;
+  swapped = false;
+  for (const { mixer, body, model } of people) {
+    mixer.stopAllAction();
+    model.scale.setScalar(1);
+    if (current === 'High five') {
+      mixer.clipAction(calm).play();
+      mixer.clipAction(five).play();
+    } else mixer.clipAction(idle).play();
+    body.teleport();
+  }
+  const [a, b] = people;
+  const facing = current === 'High five';
+  a.model.position.set(0, 0, facing ? -APART / 2 : 0);
+  a.model.rotation.y = 0;
+  b.model.position.set(0, 0, facing ? APART / 2 : 0);
+  b.model.rotation.y = facing ? Math.PI : 0;
+  camera.position.set(...(facing ? [2.6, 1.7, 0.5] : [0.5, 1.4, 5.8]));
+  controls.target.set(0, facing ? 1.25 : 0.85, 0);
+  controls.update();
+}
+function step(dt) {
+  const [a, b] = people;
+  time += dt;
+  ginga.options.swept = $('swept').checked;
+  ginga.options.contact = current === 'High five' || $('contact').checked;
+  if (current === 'Tall and short') {
+    // The scale is changed in the root, long after add().
+    b.model.scale.setScalar($('height').value / b.height);
+    const near = 0.3 + 0.14 * Math.cos(time * 1.1);
+    a.model.position.x = -near / 2;
+    b.model.position.x = near / 2;
+  }
+  for (const { mixer } of people) mixer.update(dt);
+  ginga.update(dt);
+  if (current === 'High five') {
+    const past = palm(a, p).z - palm(b, q).z;
+    if (past > 0.02 && Math.hypot(p.x - q.x, p.y - q.y) < 0.1) swapped = true;
+    if (time > five.duration) {
+      time -= five.duration;
+      claps++;
+      if (swapped) wrong++;
+      swapped = false;
+    }
+    $('out').textContent = claps ? `The hands went through each other in ${wrong} of ${claps} claps` : 'High five';
+    $('out').className = wrong ? 'bad' : '';
+  } else {
+    $('metres').textContent = `${(+$('height').value).toFixed(2)} m`;
+    const deep = Math.round(a.body.overlap(b.body) * 100);
+    $('out').textContent = deep > 1 ? `${deep} cm inside each other` : 'Not inside each other';
+    $('out').className = deep > 3 ? 'bad' : '';
+  }
+}
+/** Buttons of which one is pressed. */
+function choice(holder, names, pick, first) {
+  const buttons = names.map((name) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = name;
+    b.onclick = () => choose(name);
+    holder.append(b);
+    return b;
+  });
+  const choose = (name) => {
+    buttons.forEach((b) => b.setAttribute('aria-pressed', b.textContent === name));
+    pick(name);
+  };
+  choose(first);
+  return choose;
+}
+const rate = choice($('rates'), ['60 fps', '30 fps', '15 fps'], (name) => {
+  fps = parseInt(name, 10);
+  if (current) start();
+}, '15 fps');
+$('swept').onchange = start;
+const show = choice($('scenes'), ['High five', 'Tall and short'], (name) => {
+  current = name;
+  for (const e of document.querySelectorAll('[data-for]')) e.hidden = e.dataset.for !== name;
+  start();
+}, 'High five');
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 0.8 ? 46 : 32;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const clock = new THREE.Clock();
+let wait = 0;
+if (!location.search.includes('manual')) renderer.setAnimationLoop(() => {
+  // The frame rate is imitated: nothing moves until a whole frame of it has gone by.
+  const rhythm = current === 'High five' ? fps : 60;
+  wait += Math.min(clock.getDelta(), 0.1) * ($('slow').checked && current === 'High five' ? 0.2 : 1);
+  for (let i = 0; i < 8 && wait >= 1 / rhythm; i++) {
+    wait -= 1 / rhythm;
+    step(1 / rhythm);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+Object.assign(window, { demo: { step, start, show, rate, camera, controls, people, ginga, get time() { return time; }, get wrong() { return wrong; }, get claps() { return claps; }, draw: () => renderer.render(scene, camera) } });
+</script>
+</html>

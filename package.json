@@ -1,12 +1,20 @@
 {
   "name": "three-ginga",
-  "version": "0.13.0",
-  "description": "Characters that do not walk through each other. Body-to-body contact, pose inertia, reach, and moves read from a GIF, for any humanoid rig in three.js.",
+  "version": "0.16.0",
+  "description": "Characters that do not walk through each other or slide on their feet. Body-to-body contact, foot locking, weight, pose inertia, reach, crowds of thousands, skirts and pads that fit the body, and moves read from a GIF, for any humanoid rig in three.js.",
   "type": "module",
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
+    },
+    "./crowd": {
+      "types": "./src/crowd.d.ts",
+      "default": "./src/crowd.js"
+    },
+    "./wear": {
+      "types": "./src/wear.d.ts",
+      "default": "./src/wear.js"
     },
     "./react": {
       "types": "./src/react.d.ts",
@@ -39,9 +47,23 @@
     "game",
     "mocap",
     "retargeting",
-    "gif"
+    "gif",
+    "foot-locking",
+    "instancing",
+    "skinning",
+    "procedural-animation",
+    "cloth",
+    "clothing"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jotaNas/three-ginga.git"
+  },
+  "homepage": "https://github.com/jotaNas/three-ginga#readme",
+  "bugs": {
+    "url": "https://github.com/jotaNas/three-ginga/issues"
+  },
   "peerDependencies": {
     "@react-three/fiber": ">=8",
     "react": ">=18",
@@ -61,13 +83,5 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.170.0"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/jotaNas/three-ginga.git"
-  },
-  "homepage": "https://github.com/jotaNas/three-ginga#readme",
-  "bugs": {
-    "url": "https://github.com/jotaNas/three-ginga/issues"
   }
 }

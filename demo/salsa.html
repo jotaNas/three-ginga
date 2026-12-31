@@ -71,7 +71,7 @@ function inside() {
   const read = (body) => {
     body.contact.read();
     const all = body.contact.capsules;
-    uniforms.from.value = all.map((c) => new THREE.Vector4(c.a.x, c.a.y, c.a.z, c.radius));
+    uniforms.from.value = all.map((c) => new THREE.Vector4(c.a.x, c.a.y, c.a.z, c.shape?.mean ?? c.radius));
     uniforms.to.value = all.map((c) => c.b);
   };
   return { material, read };

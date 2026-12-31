@@ -1,0 +1,33 @@
+name: Something looks wrong
+description: A hand goes through a body, two palms swap sides, a foot slides, an arm spins
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What do you see?
+      description: Which part, against what, and at which second of the clip. A picture or a short video helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: What does ginga.report() say?
+      description: "Paste what `console.log(ginga.report())` prints while it happens. It has the versions, the options, the frame rate, and the height and the scale of each character. Before 0.16 there is no report(): write the version, the frame rate, and the scale of the model and of the armature."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Model and clip
+      description: Where to get the model and which clip was playing, with its speed. You can attach them in a .zip. If the character cannot be shared, the same clip on Xbot, from the three.js examples, is enough when it shows the same thing.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: How do you call it?
+      description: The add() of each character, anything that scales or moves them, and what runs on each frame.
+      render: js
+    validations:
+      required: false

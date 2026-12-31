@@ -12,6 +12,10 @@ Characters that do not walk through each other, for [three.js](https://threejs.o
 |---|---|
 | **[Salsa](https://jotanas.github.io/three-ginga/demo/salsa.html)** | Two dancers, with and without contact, side by side |
 | **[Hands](https://jotanas.github.io/three-ginga/demo/hands.html)** | Handshake, high five, fingers interlaced, arms crossed, helping somebody up |
+| **[Between frames](https://jotanas.github.io/three-ginga/demo/frames.html)** | The same high five at 60, 30 and 15 frames per second. And somebody who goes from 1.10 m to 2.30 m next to another |
+| **[Feet](https://jotanas.github.io/three-ginga/demo/walk.html)** | Two people walk at a speed their clip was not made for. One leaves red marks where the feet slide |
+| **[Clothes](https://jotanas.github.io/three-ginga/demo/wear.html)** | The same skirt and the same pads, with and without: how much of the skirt has a leg through it |
+| **[Square](https://jotanas.github.io/three-ginga/demo/square.html)** | Up to 6,000 people around a stage. Two draws for all of them, and two more for the shadows |
 | **[Crowd](https://jotanas.github.io/three-ginga/demo/)** | Twelve people in lanes that are too tight. Turn the contact off and on |
 
 ![Handshake, high five, arms crossed, hand in hand with the fingers interlaced, helping somebody up and petting, each one with a close-up of the hands.](docs/hands.jpg)
@@ -25,10 +29,17 @@ Physics engines keep a character out of the walls with one capsule around the wh
 three-ginga is a thin layer that runs after your animations and before the render:
 
 - **Contact.** Bodies, arms and legs of different characters stop at each other's surface. Elbows and knees bend to make room.
+- **At any frame rate.** Two hands that clap do not swap sides between one frame and the next.
+- **Any size.** Tall next to short, slim next to stocky, scaled before or after: the distance comes from the bones and the skin of each one.
 - **Inertia.** A change of clip never makes a bone jump. Smooth motion goes through with no delay.
 - **Reach.** Puts a hand or a foot on a point in the world, such as a ball or a door handle.
 - **Hands.** A handshake, a high five, helping somebody up, arms crossed, a palm on the floor or on the hip: the palm turns, arrives on the surface and stays there.
 - **Kicks and punches.** The foot or the fist arrives on time, touches the surface without going in, and goes on.
+- **Feet that do not slide.** Walking, running or turning, a foot on the ground stays where it landed, and the stride fits the speed.
+- **Weight.** The arm arrives a little after the trunk, the hand after the arm, and the head stays calm.
+- **Falls.** Somebody on the ground lets the arms and legs go down, instead of freezing with a hand in the air.
+- **Clothes that fit.** The legs stay inside the skirt, and a knee pad is cut from the skin of whoever wears it.
+- **Crowds of thousands.** Each person in its own clip and time, with one draw per mesh.
 - **Planted feet.** A sole against a wall does not slide while the body breathes.
 - **Moves from a GIF.** Reads how a person moves in a GIF or video and plays it on any character.
 
@@ -55,6 +66,8 @@ They work together. Whatever moves the bones, three-ginga runs after it and corr
 ```sh
 npm install three-ginga three
 ```
+
+It needs three.js r137 or later. The tests pass from r150 to r188.
 
 ## Use
 
@@ -107,12 +120,15 @@ In 34 handshakes among five of them, at two sizes, 28 end with the palms togethe
 | `slide` | `9` | How fast a hand goes around the body when the animation takes it through, in radians per second |
 | `inertia` | `true` | Keeps bones from jumping when the clip changes |
 | `strikes` | `'auto'` | Which fast movements keep their speed. `'asked'`: only the limbs given to `body.strike()`. See [Fast arms](#fast-arms) |
+| `swept` | `true` | Follows the arms from the last frame shown to this one, so that two hands do not swap sides between them. See [Between two frames](#between-two-frames) |
 | `iterations` | `3` | Contact rounds per frame |
 | `margin` | `0.01` | Metres of air left between two adults |
 | `attack`, `release` | `38`, `9` | How fast a correction comes in and goes away, per second |
 | `fade` | `0.075` | Seconds an inertia offset takes to shrink to about a third |
 | `ease` | `60` | How fast the correction of a hand may speed up or stop, in metres per second squared. `0` turns it off |
 | `ground` | `null` | Height of a flat ground. Feet are not pushed below it, and no hand goes under it |
+| `feet` | `false` | Keeps a foot that is on the ground where it landed. Needs `ground`. See [Feet that do not slide](#feet-that-do-not-slide) |
+| `weight` | `0` | From 0 to 1: how much the trunk, the arms and the head swing with their own weight. See [Weight](#weight) |
 
 `joints: true` stops each joint where a person stops, with the last 10 degrees getting harder instead of a wall. The degrees are in `JOINT_RANGES`. Elbow, knee, hip and ankle come from [measurements of 674 healthy people](https://archive.cdc.gov/www_cdc_gov/ncbddd/jointrom/index.html). Use it for animations made by hand, mixed from several clips or moved from one skeleton to another. A leg that stands is left alone. Turn it off for contortionists, cartoons and ragdolls.
 
@@ -121,6 +137,8 @@ Options can be changed at any time through `ginga.options`.
 ### `ginga.add(model, { bones, scale, yields })` → `Body`
 
 `yields` says how much the character gives way. `1` is an even share. Close to `0`, everybody else goes around it: use it for the player who has the ball, or for a boss.
+
+The model may be scaled before or after `add()`. See [Tall, short and wide](#tall-short-and-wide).
 
 ### `body.reach(tip, point, weight)`
 
@@ -198,6 +216,14 @@ It does not make the kick. The animation has to bring the foot near the ball at 
 
 Plays a move over whatever the mixer is doing. Limbs the move does not mention keep their animation. `body.stop()` lets go of it, and `body.pose(move, time)` shows one instant, for games with their own clock.
 
+### `body.rest({ fadeOut })` → `rest`
+
+Call it when a falling clip ends and the character is on the ground. Arms and legs that the clip left in the air go down with their own weight, bounce a little and stop, and the knee only opens the way a knee does. It needs `ground`. `rest.release()` gives the pose back to the animation, for getting up.
+
+### `body.footSlide(ground)`
+
+Metres the feet that are on the ground slid since the last call, in the pose being shown. Call it once per frame, after `ginga.update()`. It works with `feet` off as well, so it tells you whether you need it.
+
 ### `body.teleport()`
 
 Call it when you move a character on purpose, so that the jump is not smoothed.
@@ -215,6 +241,130 @@ Depth, in metres, of this character's arms inside its own body: `{ hand, forearm
 Keeps the feet and shins out of a ball. The leg gives way and the ball is not moved: moving it is the job of your game or physics engine. Move the ball before `ginga.update()`. `ginga.removeBall(ball)` takes it away and `body.ballOverlap(ball)` returns the depth in metres.
 
 The contact is measured on points of the character's own foot, so a boot and a bare foot both work. In a test with several players around a ball, frames with a foot more than 2 cm inside the ball, among players close to it, went from 8.6% to 0.2% on the street and from 27.8% to 1.0% on the court.
+
+### `ginga.report()`
+
+Text with the versions, the options you changed, the frame rate, and the height, the scale and the skeleton of each character. For [when something still looks wrong](#when-something-still-looks-wrong).
+
+## Feet that do not slide
+
+![Two mannequins walking. Behind the one without foot locking there are red dashes where the feet slid. Behind the other there are blue dots.](docs/feet.jpg)
+
+*Red: the foot slid. Blue: it stayed. Both play the same clip, at 80% of the speed it was made for.*
+
+```js
+const ginga = new Ginga({ ground: 0, feet: true });
+```
+
+Your game moves the character, and its speed is almost never the one the clip was made for. With `feet`:
+
+1. **A foot that lands stays there** until the animation lifts it. The heel and the ball of the foot are found from the sole, so the weight rolls from one to the other without the foot moving.
+2. **The stride opens or closes**, from 75% to 130%, until the foot on the ground goes back as fast as the body goes forward. The rhythm of the clip does not change.
+3. **On the spot, it steps.** Somebody who turns picks up one foot and then the other, instead of spinning on ice.
+4. **The hips go down** by what the legs ask for, at most 5 cm.
+
+Measured with `node bench/feet.mjs character.glb`, centimetres per second that the feet slide:
+
+| | Xbot, off | Xbot, on | Soldier, off | Soldier, on |
+|---|---|---|---|---|
+| Walk, at the speed of the clip | 14 | 1 | 7 | 0 |
+| Walk, 15% slower | 24 | 0 | 26 | 0 |
+| Walk, 20% faster | 32 | 1 | 35 | 1 |
+| Run, at the speed of the clip | 31 | 0 | 30 | 0 |
+| Run, 20% faster | 51 | 0 | 53 | 0 |
+| Turning on the spot | 17 | 3 | 24 | 3 |
+
+It costs about 0.02 ms per character. A leg given to `reach()`, `strike()` or `plant()` is left alone. Set `body.feet = false` while somebody swims, climbs or rides. The ground is flat: on stairs, use `plant()`.
+
+## Weight
+
+```js
+const ginga = new Ginga({ weight: 1 });
+```
+
+Clips are blended bone by bone, so everything starts and stops at the same instant, and that is what makes a character look like a puppet. With `weight`, each part follows the one before it on a spring of its own. A pose that does not move is not changed, and a limb given to `reach()`, `strike()` or a hold stays exact.
+
+On the Xbot and the Soldier, running, stopping and running again, the worst sudden change of speed of a hand went from 5.2 to 2.4 cm per frame squared and from 6.7 to 4.4. The springs are in `WEIGHT`: change them before `add()`.
+
+## Clothes and pads
+
+![The same mannequin running and lifting a knee, without and with the library. Without it, a thigh comes out through the grey skirt and the pads are loose tubes. With it, the yellow skirt lies over the thigh and the pads fit.](docs/wear.jpg)
+
+A skirt that only the hips move has the legs through it at every step. And a knee pad hung on a bone floats on one side and sinks on the other.
+
+```js
+import { drape, wrap } from 'three-ginga/wear';
+
+wrap(model, 'leftKnee', { pad: 0.012 });                                // once, and nothing per frame
+wrap(model, 'rightWrist', { above: 0.055, below: -0.005, material });   // a wristband
+
+const hem = drape(model, skirt); // a SkinnedMesh that the character already wears
+
+// each frame, after ginga.update()
+hem.update(dt);
+```
+
+**`wrap()`** makes a pad, a wristband or a sock around an elbow, a wrist, a knee or an ankle. It looks for the skin all around, or for the trousers over it, goes straight across the hollows and takes the bones that move each point. Skinning alone makes a knee thin when it bends. What is worn there stays round. `uv.x` goes around and `uv.y` along it, for stripes.
+
+**`drape()`** takes a skirt, a coat, loose shorts or the hem of a shirt. What is below the waist is shared between the two thighs, and each point stays outside the skin, on its own side of the leg. The hem stays a little behind when the character moves off. Standing still, the garment keeps the shape it was made with. For something that goes below the knee, add the shins: `limbs: ['leftThigh', 'rightThigh', 'leftShin', 'rightShin']`.
+
+Measured on the Xbot from the outside, not with the sums of the library. Of the skin of the thighs that the skirt covers, how much is out of it, on average and on the worst frame:
+
+| | Moved by the hips | With `drape()` |
+|---|---|---|
+| Walking | 4.8%, worst 7.6% | 0.0%, worst 0.0% |
+| Running | 5.9%, worst 14.4% | 0.2%, worst 0.7% |
+| Knees up to the hips | 3.2%, worst 7.1% | 0.2%, worst 0.5% |
+
+To check your own: `hem.pierced(false)` says how much of the garment would have a leg through it, and `hem.pierced()` how much has. It costs 0.002 ms per garment and frame.
+
+Knee pads, elbow pads, wristbands and socks were also tried on the Soldier, Michelle, a Ready Player Me avatar, CesiumMan and a VRM sample, with the joints bent up to 110 degrees. They fit all five. Behind the knees of Michelle, who wears wide trousers with few polygons, a slit of cloth shows past 70 degrees. More `thickness` closes it.
+
+- **It is not a cloth simulation.** It makes no folds, there is no wind, and two layers of clothes do not know about each other.
+- **A garment that goes into the body while standing** has to be fixed in the model.
+- **`wrap()` takes 50 to 80 ms** on a body of 28,000 points. Do it at load.
+- **Your material is copied.** To change its colour later, use `skirt.material` and the material of what `wrap()` returned.
+- It is for `WebGLRenderer`. `WebGPURenderer` does not run it.
+
+## Crowds of thousands
+
+![A square with 2,500 people of many colours around a round stage, with long shadows. A red balloon floats over them.](docs/crowd.jpg)
+
+Contact, holds and feet are for the characters near the camera. For the stands, the street and the back of the scene:
+
+```js
+import { Crowd, bakeCrowd } from 'three-ginga/crowd';
+
+const baked = bakeCrowd(gltf.scene, gltf.animations); // once, at load
+const crowd = new Crowd(baked, 2000, { castShadow: true });
+scene.add(crowd);
+
+for (let i = 0; i < 2000; i++) {
+  crowd.set(i, { position, turn, color: '#d8362a', clip: 'idle', time: Math.random() * 5, speed: 0.9 + Math.random() * 0.2 });
+}
+
+// each frame
+crowd.play(7, 'cheer', 0.4);         // goes from one clip to the other
+crowd.watch(7, ball.position);       // turns the head, over the clip
+crowd.update(dt);
+```
+
+`bakeCrowd()` plays each clip once and writes the poses into a small texture. After that the graphics card poses everybody, shadows included, with the materials of the character. Several crowds can share what was baked.
+
+Measured with the Xbot, 7 clips and 68 joints, on one core of a cloud machine: 80 ms to bake, 191 KB of texture, and per frame:
+
+| People | JavaScript |
+|---|---|
+| 500 | 0.03 ms |
+| 2,000 | 0.04 ms |
+| 5,000 | 0.08 ms |
+
+What limits it is the graphics card, so **use a light character**. One or two thousand triangles are plenty for somebody in a crowd. The [demo](demo/square.html) cuts the Xbot to 2,700 while loading, with [meshoptimizer](https://github.com/zeux/meshoptimizer).
+
+- **Give each person another `time` and `speed`**, or they move as one.
+- **Move them at the speed of the clip**, times `speed`. Nobody locks these feet.
+- It is for `WebGLRenderer`. `WebGPURenderer` does not run it.
+- Morph targets and objects held by a bone, such as a hat that is its own mesh, are not shown.
 
 ## Moves from a GIF
 
@@ -263,6 +413,48 @@ function Player() {
 
 Do not write a `useFrame` for `ginga.update()`. A character that is still loading subscribes its mixer after yours, so the update runs first and the mixer writes over it. In a test, an arm stayed 8 cm inside the body that way, and 0 with the hook, with characters that come late and leave.
 
+## Between two frames
+
+![The same high five twice, four frames of each. Above, the hands change sides between the first frame and the second. Below, the palms meet.](docs/frames.jpg)
+
+*A high five at 15 frames per second, four frames in a row. Above, `swept: false`. Below, `swept: true`, the default. [Try it](https://jotanas.github.io/three-ginga/demo/frames.html).*
+
+At 15 frames per second, a quick hand moves some 25 cm from one frame to the next. Two palms can swap sides with no frame in which one is inside the other, so there is nothing to correct in any of them. It happens at 60 too, when the clip goes a little past the meeting point: the closest way out of the other hand is then on the wrong side.
+
+So the contact goes from the last pose that was shown to the new one, and not from the new one alone. An arm that would have gone through an arm, a trunk or a head on the way, or a foot through a trunk or a head, stops where the two touched, on the side it came from, until the animation brings it back.
+
+Measured with the clip of the demo, which takes each hand 3, 10 or 16 cm past the meeting point, from 8 moments of a frame each time:
+
+| Claps, of 24 | 60 fps | 30 fps | 15 fps |
+|---|---|---|---|
+| The palms swap sides, in 0.13 | 24 | 24 | 15 |
+| The palms swap sides, now | 0 | 0 | 0 |
+| Some frame shows the palms together, in 0.13 | 24 | 18 | 3 |
+| Some frame shows the palms together, now | 24 | 24 | 24 |
+
+- **It stops a hand, it does not aim it.** For a clap that has to land palm on palm, use `ginga.hold()`.
+- **A swing of 0.15 s or less** is softened by the inertia and may still go by. Call `body.strike('rightHand')` on the frames of the swing.
+- **Two hands that swing in from the side** may already be past each other when they meet. Then the arms slide along each other, and at 15 fps a few still cross.
+- **Nothing is followed across a `teleport()`**, nor when two characters pass by each other at more than 4 m/s: there it is the bodies that cross, and not the arms.
+
+## Tall, short and wide
+
+Where each part is comes from the bones of that character. How thick it is comes from its own skin, read once in `add()`: the trunk, the head and the thighs at 5 heights and in 16 directions, and one radius for each arm and shin. With no skin to measure, it is an adult of the same height.
+
+Two characters put almost on the same spot, 12 to 16 times each. Centimetres that the skin of one is inside the other after the contact, read on the meshes themselves and not on the shapes of the library, median and worst:
+
+| | 0.13 | Now |
+|---|---|---|
+| Two Xbots | 2.7, worst 6.2 | 0.0, worst 1.5 |
+| Xbot and Soldier, who wears armour | 6.2, worst 8.5 | 0.6, worst 2.6 |
+| Two Soldiers | 8.7, worst 10.8 | 1.6, worst 6.1 |
+| One Xbot scaled to 1.20 and one to 0.65 | 2.3, worst 3.4 | 1.5, worst 3.3 |
+| The same with two Soldiers | 7.8, worst 11.7 | 1.7, worst 6.4 |
+
+What is left is mostly toes, which are not measured, and hands, knees and shoulders, whose shape here is simpler than the skin.
+
+**The scale can be anywhere**: in the model, in a group above it, or in the armature, as in files made in centimetres. It can also change after `add()`, for somebody who grows or appears from nothing, and everything that was measured in metres goes with it. In 0.13 a scale set after `add()` was not seen: at half the size, two characters kept 59% more distance than they should, and at three times the size, 31% less. It has to be the same on the three axes.
+
 ## Fast arms
 
 Limiting the acceleration is not enough: a quick change of pose could still spin an arm at more than 100 rad/s for a frame, which reads as a glitch. Each joint of the arm now has a ceiling, in `SPEED_LIMITS`: 15 rad/s for the shoulder, 18 for the elbow, 12 for the wrist. The joints add up, so a throw is still fast.
@@ -307,10 +499,10 @@ Measured on the salsa of the demo with `{ near: 0.12 }`, on the three.js Xbot, 1
 |---|---|---|
 | Palms less than 1.5 cm apart | 95.7% | 100% |
 | A finger or thumb more than 6 mm inside the other hand | 51% | 11% |
-| Sudden changes of speed of a hand, more than 3 cm per frame squared | 198 | 123 |
-| The strong ones, more than 6 cm | 65 | 19 |
+| Sudden changes of speed of a hand, more than 3 cm per frame squared | 198 | 143 |
+| The strong ones, more than 6 cm | 65 | 20 |
 
-The animation alone has 90 sudden changes, 7 of them strong, and with contact only there are 119 and 13.
+The animation alone has 89 sudden changes, 7 of them strong, and with contact only there are 122 and 15.
 
 The price: an arm is more than 4 cm inside its own body in 1.5% of the readings, where it was 0.6%. The animation alone has 15.7%. For a dance in which the arms wrap around the bodies, a higher `ease` gives less of it and more sudden changes. See the [hands demo](https://jotanas.github.io/three-ginga/demo/hands.html).
 
@@ -344,40 +536,59 @@ The ideas come from studying [@pixiv/three-vrm-springbone](https://github.com/pi
 
 ## What to expect
 
-The salsa of the demo, 19 seconds at 60 frames per second, bodies measured as the capsules the library uses:
+The salsa of the demo, 19 seconds at 60 frames per second, with the shapes that the library uses for each body:
 
 | Share of the frames | Without | With |
 |---|---|---|
-| An arm more than 3 cm inside the trunk or head of the partner | 14.2% | 0.2% |
-| Any part more than 3 cm inside, hands that hold each other included | 36.6% | 1.0% |
-| Any part more than 8 cm inside | 9.3% | 0.0% |
+| An arm more than 3 cm inside the trunk or head of the partner | 12.0% | 0.3% |
+| Any part more than 3 cm inside, hands that hold each other included | 35.4% | 0.6% |
+| Any part more than 8 cm inside | 5.5% | 0.1% |
 
-This table is without holds. What is left is almost all hand against hand, because they dance holding hands: that is what [`ginga.hold()`](#hands) is for. In a longer take, two hands still went 7 cm into each other for an instant. And a hand that flies past its own head may go around it and arrive a tenth of a second late.
+This table is without holds. What is left is mostly hand against hand, because they dance holding hands: that is what [`ginga.hold()`](#hands) is for. In a longer take, two hands still went 7 cm into each other for an instant. And a hand that flies past its own head may go around it and arrive a tenth of a second late.
 
 Measured in `demo/`, with 12 Mixamo characters walking in lanes 40 cm apart, tighter than people do:
 
 | Frames in which somebody is inside somebody | Off | On |
 |---|---|---|
-| more than 3 cm deep | 80% | 30% |
-| more than 8 cm deep | 47% | 3% |
+| more than 3 cm deep | 82% | 51% |
+| more than 8 cm deep | 52% | 2% |
+
+Somebody who stands still in a tight group stays still. In 24 groups of four people 34 cm apart, each one with other arms and another size, 4 of the 192 hands never stopped jumping by a few centimetres in 0.13. Now none of them moves more than about 1 mm.
 
 Cost on one core of a cloud machine, in a packed crowd where everybody touches somebody (`npm run bench`):
 
 | Characters | ms per frame |
 |---|---|
-| 2 | 0.2 |
-| 10 | 1.1 |
-| 22 | 4.8 |
-| 50 | 18 |
+| 2 | 0.5 |
+| 10 | 2.1 |
+| 22 | 6.2 |
+| 50 | 21 |
 
 ### Limits
 
 - **It is not path planning.** It fixes arms, legs and shoulders. If your game sends two characters through the same spot, they will overlap: keep their centres about 40 cm apart.
-- **It is not ragdoll or a physics engine.** Use [Rapier](https://rapier.rs) for walls, objects and falls. The two work well together.
-- **Between characters, bodies are capsules.** Loose clothes, long hair, props and very stylised proportions are not measured.
-- **Humanoids only**, with a uniform scale.
+- **It is not ragdoll or a physics engine.** Use [Rapier](https://rapier.rs) for walls, objects and falls. `rest()` only finishes a fall that was animated. The two work well together.
+- **Between characters, arms, shins, hands and feet are capsules**, and the trunk, the head and the thighs have the outline of the skin as it was in `add()`. Toes, loose clothes, long hair and props are not followed.
+- **Humanoids only**, with the same scale on the three axes.
 - **Moves do not travel.** They pose the body; moving it around the scene is up to your game.
-- **Self-contact is for the arms.** Legs against each other are not solved, nor is loose clothing.
+- **Self-contact is for the arms.** Legs against each other are not solved, nor are sleeves. For skirts and coats, see [Clothes and pads](#clothes-and-pads).
+
+## When something still looks wrong
+
+[Open an issue](https://github.com/jotanas/three-ginga/issues/new/choose) with three things, and somebody else can see the same:
+
+1. **What `console.log(ginga.report())` prints while it happens.** A scale in the wrong place shows up here:
+
+   ```
+   three-ginga 0.16.0, three.js r170, 60 updates per second
+   options changed: {"ground":0}
+   1. Ana: 1.79 m tall by its bones, scale of the model 1, of the skeleton 0.01, 67 bones from "mixamorigHips", thickness from the skin
+   2. Leo: 1.16 m tall by its bones, scale of the model 0.65, of the skeleton 0.0065, 67 bones from "mixamorigHips", thickness from the skin
+   deepest overlap now: 1.4 cm, between 1 and 2
+   ```
+
+2. **The model and the clip**, with its speed. If the character cannot be shared, the same clip on Xbot is enough when it shows the same thing.
+3. **When**: the second of the clip, and a picture.
 
 ## Contributing
 
@@ -385,10 +596,11 @@ Cost on one core of a cloud machine, in a packed crowd where everybody touches s
 npm install
 npm test
 npm run bench
+node bench/feet.mjs character.glb
 npm run demo
 ```
 
-Useful next steps: spatial hashing for bigger crowds, foot locking while walking, finger poses, legs against each other.
+Useful next steps: spatial hashing for more characters with contact, feet on stairs and slopes, a WebGPU version of the crowd, legs against each other.
 
 There is also a skill for coding agents in [`skills/three-ginga`](skills/three-ginga/SKILL.md). It teaches them to find the cause of a glitch, to copy a movement from a GIF and to check the result.
 

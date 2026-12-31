@@ -51,9 +51,9 @@ export function skinPoints(body, end, foot, skin = skinByBone(body.model)) {
 /** Keeps the feet and shins of one character out of balls. The leg gives way, the ball does not move. */
 export class BallContact {
   constructor(body) {
-    const { bones, model, scale } = body;
+    const { bones, model } = body;
     const skin = skinByBone(model);
-    this.scale = scale;
+    this.body = body;
     this.hips = bones.hips;
     this.legs = ['left', 'right'].map((side) => {
       const foot = bones[`${side}Foot`];
@@ -101,7 +101,7 @@ export class BallContact {
       if (leg.carry.lengthSq() < 1e-8) leg.carry.set(0, 0, 0);
       const start = target.setFromMatrixPosition(leg.foot.matrixWorld).clone();
       let near = false;
-      for (const ball of balls) if (c.setFromMatrixPosition(ball.object.matrixWorld).distanceTo(start) < ball.radius + 0.6 * this.scale) near = true;
+      for (const ball of balls) if (c.setFromMatrixPosition(ball.object.matrixWorld).distanceTo(start) < ball.radius + 0.6 * this.body.scale) near = true;
       if (!near && leg.carry.lengthSq() === 0) continue;
       if (leg.carry.lengthSq() > 0) solveTwoBone(leg.upper, leg.lower, leg.foot, target.copy(start).add(leg.carry));
       for (let round = 0; near && round < 8; round++) {
@@ -109,13 +109,13 @@ export class BallContact {
         for (const ball of balls) {
           c.setFromMatrixPosition(ball.object.matrixWorld);
           const depth = this.deepest(leg, c, ball.radius);
-          if (depth < 0.0015 * this.scale) continue;
+          if (depth < 0.0015 * this.body.scale) continue;
           any = true;
           target.setFromMatrixPosition(leg.foot.matrixWorld).addScaledVector(push, depth * 1.05);
           if (ground !== null) {
             // The floor closes the way down: what is lost there goes to the sides.
             const low = p.setFromMatrixPosition(leg.foot.matrixWorld).y;
-            if (push.y < 0 && low + push.y * depth < ground + 0.06 * this.scale) target.y = low;
+            if (push.y < 0 && low + push.y * depth < ground + 0.06 * this.body.scale) target.y = low;
           }
           solveTwoBone(leg.upper, leg.lower, leg.foot, target);
         }

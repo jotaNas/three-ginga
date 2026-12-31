@@ -163,12 +163,13 @@ class Palm {
    * The last word. Every layer is smooth on its own, but together they can still disagree from one frame to the next.
    * What they do to the hand may not speed up or stop faster than `most`, in metres per second squared. The animation itself is not touched.
    */
-  settle(step, most, solid, held) {
+  settle(step, most, solid, held, firm = false) {
     this.read();
     this.safe.copy(this.point);
     raw.subVectors(this.wrist, this.shoulder).sub(this.bare);
-    if (!this.known || step <= 0) {
-      if (!this.known) this.pace.set(0, 0, 0);
+    if (!this.known || step <= 0 || firm) {
+      // Somebody stopped it, and it stops there and then.
+      if (!this.known || firm) this.pace.set(0, 0, 0);
       this.known = true;
       this.change.copy(raw);
       return;
@@ -627,6 +628,10 @@ export class Hold {
     this.landing = new Vector3();
     /** @internal Where the palm was before the hold. */
     this.clean = new Vector3();
+    /** @internal From one palm to the other, on the last frame without the hold. */
+    this.last = null;
+    /** @internal Whether they met between two frames, and were already leaving on the second one. */
+    this.late = false;
   }
 
   /** @internal */
@@ -664,7 +669,8 @@ export class Hold {
 
   /** @internal Whether these two arms are holding each other, so that the contact between them is left to the hold. */
   get active() {
-    return this.phase > 0 && this.palms.length === 2;
+    // Until it has the hands, the contact still keeps one from going through the other.
+    return this.phase > 0.4 && this.palms.length === 2;
   }
 
   /** @internal Runs after the contact. `busy` has the hands that another hold already took. Returns false when it is over. */
@@ -672,6 +678,14 @@ export class Hold {
     this.solid = solid;
     const o = this.options;
     const { palms } = this;
+    if (palms.some((p) => p.body.gone)) {
+      this.wanted = false;
+      this.phase = this.weight = this.air = this.pull = 0;
+      this.distance = Infinity;
+      this.last = null;
+      for (const p of palms) p.known = false;
+      return !this.released;
+    }
     for (const p of palms) p.read();
     this.clean.copy(palms[0].point);
     if (this.surface) this.surface.fresh = true;
@@ -679,8 +693,10 @@ export class Hold {
     const missing = this.place(o);
     // Once held, it takes a little more to lose it than it took to get it.
     this.reachable = missing <= (this.phase > 0 ? slack : 0.1 * slack);
-    const gap = this.gap();
-    const near = o.near === null || gap < o.near * (this.wanted ? 1.6 : 1);
+    const gap = this.passing();
+    // A clap that was over before this frame is still shown: the hands stay for as long as they take to arrive.
+    this.late = this.wanted ? this.late && this.phase < 1 : gap < o.near && this.gap() >= o.near;
+    const near = o.near === null || this.late || gap < o.near * (this.wanted ? 1.6 : 1);
     // Letting go is not undone halfway: the hands would be yanked back.
     const leaving = !this.wanted && this.phase > 0;
     this.wanted = !this.released && !leaving && this.reachable && near && palms.every((p) => p.body.enabled && !busy.has(p.hand));
@@ -815,6 +831,7 @@ export class Hold {
   /** @internal After every other layer, because the self-contact may still move an arm. */
   measure(step, solid) {
     const [a, b] = this.palms;
+    if (this.palms.some((p) => p.body.gone)) return;
     for (const p of this.palms) p.read();
     if (b && this.phase > 0 && !this.wanted) {
       // Letting go: no more looking for the other palm.
@@ -891,6 +908,22 @@ export class Hold {
   gap() {
     const [a, b] = this.palms;
     return a.point.distanceTo(b ? b.point : this.landing);
+  }
+
+  /** The same, at the moment since the last frame when two palms that are not holding were the closest: a quick clap may fit between two frames. */
+  passing() {
+    const [a, b] = this.palms;
+    if (!b || this.wanted) {
+      this.last = null;
+      return this.gap();
+    }
+    raw.subVectors(a.point, b.point);
+    this.last ??= raw.clone();
+    w.subVectors(raw, this.last);
+    const t = clamp(-this.last.dot(w) / (w.lengthSq() || 1), 0, 1);
+    const closest = w.multiplyScalar(t).add(this.last).length();
+    this.last.copy(raw);
+    return closest;
   }
 
   /** The line the palms face each other along, from the first to the second. It turns gently, so that a wrist never flips. */

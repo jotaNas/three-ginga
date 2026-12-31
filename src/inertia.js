@@ -45,6 +45,8 @@ const HUMAN = 45;
 const SLOW = 6;
 /** A speed that keeps this share of its highest from one frame to the next is one that lasts. */
 const LASTS = 0.97;
+/** Frames longer than this, in seconds, are too few to tell a strike by its second one: it is already over. */
+export const LONG = 1 / 25;
 /** Even a real strike has weight: how many times the usual acceleration it may have. */
 const KICK = 4;
 
@@ -86,6 +88,11 @@ export class RotationInertia {
 
   reset() {
     this.ready = false;
+  }
+
+  /** Whether the animation was already moving this bone on the last frame. */
+  get moving() {
+    return this.ready && this.pace.lengthSq() > SLOW * SLOW;
   }
 
   /**

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: feet that do not slide</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe5ea; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block; touch-action: none }
+  .tag { position: fixed; left: 0; top: 0; padding: 4px 10px; border-radius: 4px; background: #fff; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none }
+  form { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center }
+  button { font: inherit; min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: #fff; color: inherit; cursor: pointer }
+  button[aria-pressed=true] { background: #1446b4; color: #fff }
+  label { display: flex; gap: 10px; align-items: center; min-height: 44px; background: #fff; padding: 0 14px; border-radius: 8px }
+  input { accent-color: #1446b4; width: 150px; height: 28px }
+  p { position: fixed; left: 16px; right: 16px; top: 12px; margin: 0 }
+  i { display: inline-block; width: .8em; height: .8em; border-radius: 50%; background: #1446b4 }
+  i.bad { background: #d8362a }
+</style>
+<div class="tag" id="a">Without</div><div class="tag" id="b">With</div>
+<p id="note">Loading…</p>
+<form id="menu">
+  <button type="button" data-clip="walk" aria-pressed="true">Walk</button>
+  <button type="button" data-clip="run">Run</button>
+  <button type="button" data-clip="idle">Turn on the spot</button>
+  <label for="speed">Speed <input type="range" id="speed" min="0.7" max="1.35" step="0.01" value="0.8"><output id="much"></output></label>
+</form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { Ginga } from '../src/index.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+/** Metres per second each clip was made for. */
+const OWN = { walk: 1.7, run: 3.6, idle: 0 };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe5ea');
+scene.fog = new THREE.Fog('#dfe5ea', 9, 22);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 60);
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a94a0', 2.2));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 });
+scene.add(sun, sun.target);
+const tile = document.createElement('canvas');
+tile.width = tile.height = 128;
+const g = tile.getContext('2d');
+g.fillStyle = '#c9d1d8';
+g.fillRect(0, 0, 128, 128);
+g.strokeStyle = '#b4bec7';
+g.lineWidth = 3;
+g.strokeRect(0, 0, 128, 128);
+const lines = new THREE.CanvasTexture(tile);
+lines.wrapS = lines.wrapT = THREE.RepeatWrapping;
+lines.repeat.set(80, 80);
+lines.anisotropy = 8;
+lines.colorSpace = THREE.SRGBColorSpace;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ map: lines }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+// Where each foot touches the ground: blue when it stays there, red when it slides.
+const MARKS = 1600;
+const marks = new THREE.InstancedMesh(new THREE.CircleGeometry(0.03, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial(), MARKS);
+marks.frustumCulled = false;
+const none = new THREE.Matrix4().makeScale(0, 0, 0);
+const put = new THREE.Matrix4();
+const blue = new THREE.Color('#1446b4');
+const red = new THREE.Color('#d8362a');
+const colour = new THREE.Color();
+let next = 0;
+const wipe = () => {
+  for (let i = 0; i < MARKS; i++) marks.setMatrixAt(i, none), marks.setColorAt(i, blue);
+  marks.instanceMatrix.needsUpdate = true;
+};
+wipe();
+scene.add(marks);
+
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+const people = [0, 1].map((n) => {
+  const model = clone(gltf.scene);
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = new THREE.MeshStandardMaterial({ color: n ? '#ffc61a' : '#9aa6b2', roughness: 0.75 });
+    o.castShadow = true;
+    o.frustumCulled = false;
+  });
+  scene.add(model);
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = Object.fromEntries(['walk', 'run', 'idle'].map((k) => [k, mixer.clipAction(gltf.animations.find((c) => c.name === k))]));
+  actions.walk.play();
+  mixer.update(0);
+  const ginga = new Ginga({ ground: 0, feet: !!n, weight: n ? 1 : 0 });
+  return { model, mixer, actions, ginga, body: ginga.add(model), tag: document.getElementById(n ? 'b' : 'a'), slid: 0, was: [null, null] };
+});
+
+let clip = 'walk';
+let speed = 0.8;
+let time = 0;
+const forward = new THREE.Vector3();
+const at = new THREE.Vector3();
+const middle = new THREE.Vector3();
+function go(name) {
+  for (const p of people) {
+    if (name !== clip) p.actions[name].reset().play().crossFadeFrom(p.actions[clip], 0.25);
+    p.slid = 0;
+  }
+  clip = name;
+  for (const b of document.querySelectorAll('[data-clip]')) b.setAttribute('aria-pressed', b.dataset.clip === name);
+  document.getElementById('speed').disabled = name === 'idle';
+}
+function frame(dt) {
+  time += dt;
+  people.forEach((p, n) => {
+    p.mixer.update(dt);
+    if (clip === 'idle') p.model.rotation.y += 1.1 * dt;
+    else p.model.rotation.y = 0;
+    forward.set(0, 0, 1).applyQuaternion(p.model.quaternion);
+    p.model.position.addScaledVector(forward, OWN[clip] * speed * dt).setX(n ? 0.62 : -0.62);
+    p.ginga.update(dt);
+    const slide = p.body.footSlide(0) / dt;
+    p.slid += (slide - p.slid) * Math.min(1, dt * 0.8);
+    p.body.slide.before.forEach((f, i) => {
+      const w = p.was[i];
+      if (f.down && w?.down && w.ball === f.ball) {
+        marks.setMatrixAt(next, put.makeTranslation(f.x, 0.004 + n * 0.001, f.z));
+        marks.setColorAt(next, colour.lerpColors(blue, red, Math.min(1, Math.hypot(f.x - w.x, f.z - w.z) / dt / 0.25)));
+        next = (next + 1) % MARKS;
+      }
+      p.was[i] = f;
+    });
+  });
+  marks.instanceMatrix.needsUpdate = true;
+  marks.instanceColor.needsUpdate = true;
+  const z = people[0].model.position.z;
+  middle.set(0, 0.75, z);
+  sun.position.set(2.5, 6, z + 3);
+  sun.target.position.copy(middle);
+  floor.position.z = Math.round(z);
+  const tall = innerWidth < innerHeight;
+  camera.position.set(tall ? 4.6 : 3.9, tall ? 2.2 : 1.5, z + (tall ? 5.2 : 3.3));
+  camera.lookAt(middle.x, tall ? 0.62 : 0.98, middle.z - (tall ? 0.2 : 0.1));
+  camera.updateMatrixWorld();
+  for (const p of people) {
+    at.copy(p.model.position).setY(1.98).project(camera);
+    p.tag.style.transform = `translate(${Math.min(innerWidth - 76, Math.max(76, ((at.x + 1) / 2) * innerWidth))}px, ${((1 - at.y) / 2) * innerHeight}px) translate(-50%, -50%)`;
+    p.tag.textContent = `${p === people[0] ? 'Without' : 'With'}: ${(p.slid * 100).toFixed(0)} cm/s`;
+  }
+}
+
+document.getElementById('note').innerHTML = 'How much the feet slide, when the body goes at a speed the clip was not made for. <i></i> The foot stays where it landed. <i class="bad"></i> It slides.';
+const slider = document.getElementById('speed');
+const much = document.getElementById('much');
+const change = () => {
+  speed = +slider.value;
+  much.textContent = `${Math.round(speed * 100)}%`;
+};
+slider.addEventListener('input', change);
+change();
+for (const b of document.querySelectorAll('[data-clip]')) b.addEventListener('click', () => go(b.dataset.clip));
+document.getElementById('menu').addEventListener('submit', (e) => e.preventDefault());
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const clock = new THREE.Clock();
+const render = () => renderer.render(scene, camera);
+if (!location.search.includes('manual')) renderer.setAnimationLoop(() => {
+  frame(Math.min(Math.max(clock.getDelta(), 0.001), 0.05)); // the first one is 0, and speeds are divided by it
+  render();
+});
+Object.assign(window, { demo: { frame, render, go, renderer, scene, camera, people, marks } });
+</script>
+</html>

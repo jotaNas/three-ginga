@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: a square full of people</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f3c9a0; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block; touch-action: none }
+  form { position: fixed; left: 16px; top: 16px; display: grid; gap: 8px; background: #fff; padding: 14px 16px; border-radius: 6px; width: min(300px, calc(100vw - 64px)) }
+  label { display: grid; gap: 6px; font-weight: 600 }
+  input { width: 100%; height: 28px; accent-color: #1446b4 }
+  output { font-variant-numeric: tabular-nums; color: #4a5766 }
+</style>
+<form>
+  <label for="count"><span id="many">Loading…</span><input type="range" id="count" min="100" max="6000" step="100" value="2000"></label>
+  <output id="info">Drag to look around. The heads follow the balloon.</output>
+</form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "meshoptimizer/simplifier": "https://cdn.jsdelivr.net/npm/meshoptimizer@1.3.0/meshopt_simplifier.js"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
+import { Crowd, bakeCrowd } from '../src/crowd.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+const COLOURS = ['#1446b4', '#ffc61a', '#d8362a', '#2f9a86', '#7a40b0', '#ef8a2a', '#4a4550', '#e0709a', '#f4efe4', '#7fb0d8', '#8a5a3c', '#9cbf5a'];
+const asked = Number(new URLSearchParams(location.search).get('n'));
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#f3c9a0');
+scene.fog = new THREE.Fog('#f3c9a0', 40, 110);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+camera.position.set(9, 7.2, 16.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.2, 0);
+controls.maxPolarAngle = 1.52;
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight('#ffe9d2', '#a08a9a', 1.9));
+const sun = new THREE.DirectionalLight('#ffd9a0', 3);
+sun.position.set(-26, 20, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 24, bottom: -24, near: 1, far: 90 });
+sun.shadow.normalBias = 0.04;
+scene.add(sun);
+
+const stone = document.createElement('canvas');
+stone.width = stone.height = 256;
+const g = stone.getContext('2d');
+g.fillStyle = '#cdb8a2';
+g.fillRect(0, 0, 256, 256);
+for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+  g.fillStyle = ['#d3bfaa', '#c8b199', '#d8c6b2', '#c4ad96'][(x * 3 + y * 5 + (x * y)) % 4];
+  g.fillRect(x * 64 + 1, y * 64 + 1, 62, 62);
+}
+const paving = new THREE.CanvasTexture(stone);
+paving.wrapS = paving.wrapT = THREE.RepeatWrapping;
+paving.repeat.set(60, 60);
+paving.anisotropy = 8;
+paving.colorSpace = THREE.SRGBColorSpace;
+const floor = new THREE.Mesh(new THREE.CircleGeometry(90, 72), new THREE.MeshStandardMaterial({ map: paving, roughness: 0.95 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+const stage = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.35, 0.5, 48), new THREE.MeshStandardMaterial({ color: '#8a5a3c', roughness: 0.8 }));
+stage.position.y = 0.25;
+stage.castShadow = stage.receiveShadow = true;
+scene.add(stage);
+const balloon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 32, 24).scale(1, 1.18, 1), new THREE.MeshStandardMaterial({ color: '#d8362a', roughness: 0.35 }));
+balloon.castShadow = true;
+scene.add(balloon);
+
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+// Nobody counts the triangles of somebody in a crowd: about one in twenty is enough.
+await MeshoptSimplifier.ready;
+gltf.scene.traverse((o) => {
+  if (!o.isSkinnedMesh) return;
+  const { index, attributes } = o.geometry;
+  const [fewer] = MeshoptSimplifier.simplify(new Uint32Array(index.array), new Float32Array(attributes.position.array), 3, Math.round(index.count / 3 / 18) * 3, 0.05, ['Prune']);
+  o.geometry.setIndex(new THREE.BufferAttribute(fewer, 1));
+  o.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75 });
+});
+const baked = bakeCrowd(gltf.scene, gltf.animations.filter((c) => ['idle', 'agree', 'headShake', 'walk'].includes(c.name)));
+
+/** Repeatable, so that the same square comes out every time. */
+let seed = 7;
+const rand = (a = 0, b = 1) => a + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (b - a);
+const pick = (l) => l[Math.floor(rand() * l.length)];
+/** Metres per second at which the feet of this walk do not slide. */
+const WALK = 1.7;
+
+let crowd = null;
+let people = [];
+function fill(count) {
+  crowd?.dispose();
+  seed = 7;
+  people = [];
+  crowd = new Crowd(baked, count, { castShadow: true });
+  scene.add(crowd);
+  const place = new THREE.Vector3();
+  // Two thirds stand around the stage, in rings. The others walk around them, each ring at its own speed.
+  let i = 0;
+  for (let r = 3.6; i < count * 0.66; r += 0.78) {
+    const n = Math.floor((2 * Math.PI * r) / 0.72);
+    for (let k = 0; k < n && i < count * 0.66; k++) {
+      if (rand() < 0.12) continue;
+      const a = ((k + rand(-0.25, 0.25)) / n) * 2 * Math.PI;
+      const at = r + rand(-0.12, 0.12);
+      place.set(Math.sin(a) * at, 0, Math.cos(a) * at);
+      crowd.set(i, { position: place, turn: a + Math.PI + rand(-0.25, 0.25), scale: rand(0.9, 1.06), color: pick(COLOURS), clip: rand() < 0.8 ? 'idle' : pick(['agree', 'headShake']), time: rand(0, 8), speed: rand(0.85, 1.15) });
+      people.push({ next: rand(2, 14) });
+      i++;
+    }
+    fill.edge = r;
+  }
+  for (let r = fill.edge + 2.4; i < count; r += 1.1) {
+    const n = Math.floor((2 * Math.PI * r) / 1.9);
+    const speed = rand(1.15, 1.55) * (rand() < 0.5 ? 1 : -1);
+    const shift = rand(0, 6);
+    for (let k = 0; k < n && i < count; k++) {
+      crowd.set(i, { scale: rand(0.92, 1.06), color: pick(COLOURS), clip: 'walk', time: rand(0, 1), speed: Math.abs(speed) / WALK });
+      people.push({ r, speed, a: ((k + rand(-0.2, 0.2)) / n) * 2 * Math.PI + shift });
+      i++;
+    }
+  }
+}
+
+const at = new THREE.Vector3();
+let time = 0;
+function frame(dt) {
+  time += dt;
+  balloon.position.set(Math.sin(time * 0.45) * 5.5, 4.6 + Math.sin(time * 0.8) * 0.9, Math.cos(time * 0.31) * 5.5);
+  for (let i = 0; i < people.length; i++) {
+    const p = people[i];
+    if (p.r) {
+      p.a += (p.speed / p.r) * dt;
+      crowd.set(i, { position: at.set(Math.sin(p.a) * p.r, 0, Math.cos(p.a) * p.r), turn: p.a + (p.speed > 0 ? 1 : -1) * (Math.PI / 2) });
+      crowd.watch(i, balloon.position, 0.7);
+    } else {
+      if ((p.next -= dt) < 0) {
+        crowd.play(i, crowd.names[crowd.clip[i]] === 'idle' ? (Math.random() < 0.6 ? 'agree' : 'headShake') : 'idle', 0.5);
+        p.next = 3 + Math.random() * 12;
+      }
+      crowd.watch(i, balloon.position);
+    }
+  }
+  const start = performance.now();
+  crowd.update(dt);
+  const spent = performance.now() - start;
+  frame.ms = (frame.ms ?? spent) * 0.95 + spent * 0.05;
+}
+
+const input = document.getElementById('count');
+const many = document.getElementById('many');
+const info = document.getElementById('info');
+const number = new Intl.NumberFormat('en');
+if (asked) input.value = asked;
+const change = () => {
+  fill(+input.value);
+  many.textContent = `${number.format(+input.value)} people`;
+};
+input.addEventListener('input', change);
+change();
+document.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const clock = new THREE.Clock();
+let shown = 0;
+let frames = 0;
+function render() {
+  controls.update();
+  renderer.render(scene, camera);
+}
+if (!location.search.includes('manual')) renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  frame(dt);
+  render();
+  frames++;
+  if (performance.now() - shown > 500) {
+    const { calls, triangles } = renderer.info.render;
+    info.textContent = `${Math.round((frames * 1000) / (performance.now() - shown))} frames per second. ${number.format(triangles)} triangles in ${calls} draws. ${frame.ms.toFixed(2)} ms to move everybody`;
+    shown = performance.now();
+    frames = 0;
+  }
+});
+Object.assign(window, { demo: { frame, render, renderer, scene, camera, controls, baked, fill, get crowd() { return crowd; } } });
+</script>
+</html>

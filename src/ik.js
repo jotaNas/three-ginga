@@ -42,6 +42,8 @@ export function solveTwoBone(upper, lower, tip, target, weight = 1) {
   const l1 = root.distanceTo(joint);
   const l2 = joint.distanceTo(end);
   const now = root.distanceTo(end);
+  // A model shrunk to nothing has no limb to bend.
+  if (!(l1 > 1e-7 && l2 > 1e-7)) return;
   const want = clamp(root.distanceTo(goal), Math.abs(l1 - l2) + 1e-3 * (l1 + l2), (l1 + l2) * 0.999);
   const bend = (d) => Math.acos(clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
 

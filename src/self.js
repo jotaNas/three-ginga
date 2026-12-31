@@ -1,4 +1,5 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
+import { nth } from './rig.js';
 import { rotateWorld } from './ik.js';
 
 const ROWS = 7;
@@ -111,7 +112,7 @@ export class Outline {
 }
 
 /** Applies the rotation and scale of a matrix to a displacement. */
-function turned(d, m) {
+export function turned(d, m) {
   const e = m.elements;
   return d.set(e[0] * d.x + e[4] * d.y + e[8] * d.z, e[1] * d.x + e[5] * d.y + e[9] * d.z, e[2] * d.x + e[6] * d.y + e[10] * d.z);
 }
@@ -134,10 +135,10 @@ export function skinByBone(model) {
       let best = 0;
       let weight = 0;
       for (let k = 0; k < 4; k++) {
-        const x = skinWeight.getComponent(i, k);
+        const x = nth(skinWeight, i, k);
         if (x > weight) {
           weight = x;
-          best = skinIndex.getComponent(i, k);
+          best = nth(skinIndex, i, k);
         }
       }
       // Skin shared by two bones, as around a joint, says little about either.
@@ -176,7 +177,7 @@ function trunkSkin(model, column) {
     const step = Math.max(1, Math.floor(position.count / 12000));
     for (let i = 0; i < position.count; i += step) {
       let weight = 0;
-      for (let k = 0; k < 4; k++) if (own.has(skinIndex.getComponent(i, k))) weight += skinWeight.getComponent(i, k);
+      for (let k = 0; k < 4; k++) if (own.has(nth(skinIndex, i, k))) weight += nth(skinWeight, i, k);
       if (weight < 0.55) continue;
       for (const { bone, into, axis, length } of parts) {
         p.fromBufferAttribute(position, i).applyMatrix4(into);
@@ -283,6 +284,10 @@ class Arm {
     this.lengths = [0, 0, 0];
     /** What was moved in the last frame, in hip space. */
     this.carry = [0, 1, 2, 3].map(() => new Vector3());
+    /** Where it was before being corrected in the last frame, in hip space, the metres it has moved since, and from 0 to 1 how much it is kept from changing. */
+    this.was = [0, 1, 2, 3].map(() => new Vector3());
+    this.moved = 0;
+    this.calm = 0;
   }
 
   read() {
@@ -366,6 +371,12 @@ export class SelfContact {
     });
     for (const side of ['left', 'right']) this.add(bones[`${side}UpperLeg`], bones[`${side}LowerLeg`].position.clone(), [...(skin.get(bones[`${side}UpperLeg`]) ?? [])], [0.075, 0.08]);
     this.arms = ['left', 'right'].map((side) => new Arm(body, side, skin, rest, scale));
+    /** @internal Thickness of a limb all along it, in metres. For the contact with others, clothes and armour included. */
+    this.limb = (from, to, usual) => {
+      const size = bones[from].getWorldScale(new Vector3()).x;
+      const radii = limbRadii(skin.get(bones[from]) ?? [], bones[to].position, [0.2, 0.4, 0.6, 0.8], usual / size);
+      return (radii.reduce((x, y) => x + y, 0) / radii.length) * size;
+    };
     this.inverse = new Matrix4();
     /** Deepest contact found in the last frame, before correcting, in metres. */
     this.depth = 0;
@@ -388,10 +399,22 @@ export class SelfContact {
     this.outlines.push(new Outline(bone, axis, points, whole));
   }
 
+  /** The model was scaled. The outlines are kept in the space of the bones, which already goes with it. */
+  resize(r) {
+    this.scale *= r;
+    for (const arm of this.arms) {
+      for (const p of arm.particles) {
+        p.radius *= r;
+        p.soft *= r;
+      }
+    }
+  }
+
   reset() {
     for (const arm of this.arms) {
       for (const p of arm.particles) p.known = false;
       for (const c of arm.carry) c.set(0, 0, 0);
+      arm.moved = arm.calm = 0;
     }
   }
 
@@ -475,14 +498,18 @@ export class SelfContact {
    * @param {number} dt seconds
    * @param {number} iterations rounds of push and length
    * @param {number} slide how fast a hand may go around the body when the animation takes it through, in radians per second
+   * @param {number} calm from 0 to 1, whether nobody around is moving, and `stir`, metres per second of what is slow
    */
-  solve(dt, iterations = 10, slide = 9) {
+  solve(dt, iterations = 10, slide = 9, calm = 0, stir = 0) {
     this.depth = 0;
     for (const o of this.outlines) o.refresh();
     for (const arm of this.arms) arm.read();
     let touching = false;
     this.inverse.copy(this.hips.matrixWorld);
     for (const arm of this.arms) {
+      arm.moved = 0;
+      for (let i = 1; i < 4; i++) arm.moved = Math.max(arm.moved, w.copy(arm.was[i]).applyMatrix4(this.inverse).distanceTo(arm.start[i]));
+      arm.calm = calm > 0 && this.needed(arm) ? calm : 0;
       // Which side each particle was on. The body may have walked since the last frame, so the memory is kept in hip space.
       for (const p of arm.particles) {
         arm.place(p);
@@ -506,10 +533,11 @@ export class SelfContact {
       }
     }
     // Start from what was corrected in the last frame, fading. The arm leaves the body at once and comes back to the animation gently.
-    const keep = Math.exp(-dt * 12);
+    const fade = Math.exp(-dt * 12);
     for (const arm of this.arms) {
       if (arm.carry.every((c) => c.lengthSq() < 1e-8 * this.scale ** 2)) continue;
       touching = true;
+      const keep = fade + (1 - fade) * arm.calm;
       for (let i = 1; i < 4; i++) arm.nodes[i].add(turned(v.copy(arm.carry[i]), this.inverse).multiplyScalar(keep));
     }
     if (this.push(iterations)) touching = true;
@@ -522,8 +550,11 @@ export class SelfContact {
     }
     if (touching) {
       // A sudden hit does not throw the arm: the correction grows at the speed of a quick hand, and the rest comes in the next frames.
-      const most = PUSH_SPEED * this.scale * dt;
+      const quick = PUSH_SPEED * this.scale * dt;
       for (const arm of this.arms) {
+        // And when nobody moves, what goes on changing dies out: see `Body._applyContact`.
+        const most = Math.min(quick, quick * (1 - 0.99 * arm.calm) + stir * dt + 0.8 * arm.moved);
+        const keep = fade + (1 - fade) * arm.calm;
         // Nothing before the first frame to be continuous with.
         for (let i = 1; i < 4 && arm.particles[0].known; i++) {
           turned(w.copy(arm.carry[i]), this.inverse).multiplyScalar(keep);
@@ -535,13 +566,28 @@ export class SelfContact {
     }
     this.inverse.invert();
     for (const arm of this.arms) {
-      arm.nodes.forEach((x, i) => turned(arm.carry[i].subVectors(x, arm.start[i]), this.inverse));
+      arm.nodes.forEach((x, i) => {
+        turned(arm.carry[i].subVectors(x, arm.start[i]), this.inverse);
+        arm.was[i].copy(arm.start[i]).applyMatrix4(this.inverse);
+      });
       for (const p of arm.particles) {
         p.last.copy(arm.place(p)).applyMatrix4(this.inverse);
         p.known = true;
       }
     }
     return touching;
+  }
+
+  /** Whether an arm would be inside the body, or the other arm, if nothing was done. */
+  needed(arm) {
+    const other = this.arms[1 - this.arms.indexOf(arm)];
+    for (const p of arm.particles) {
+      arm.place(p);
+      for (const o of this.outlines) if (this.depthIn(o, p.now, p.radius) > p.soft) return true;
+      if (p.bone > 0 && this.touch(p, other, 1, p.now) > 0) return true;
+      if (p.bone > 0 && this.touch(p, other, 2, p.now) > 0) return true;
+    }
+    return false;
   }
 
   /** Rounds of push and length. */

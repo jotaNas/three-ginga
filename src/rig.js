@@ -1,5 +1,9 @@
 import { Vector3 } from 'three';
 
+const PARTS = ['getX', 'getY', 'getZ', 'getW'];
+/** One of the four numbers of an attribute. `getComponent` only exists from three r155 on. */
+export const nth = (attribute, i, k) => attribute[PARTS[k]](i);
+
 /**
  * Bone names tried for each role, already normalised: lower case, no separators, no rig prefix.
  * Covers Mixamo, Ready Player Me, Unreal, VRM and Blender's Rigify.
@@ -192,9 +196,12 @@ const a = new Vector3();
 const b = new Vector3();
 const between = (p, q) => a.setFromMatrixPosition(p.matrixWorld).distanceTo(b.setFromMatrixPosition(q.matrixWorld));
 
+/** From the hip to the ankle along the bones, in the world. No pose changes it, and any scale does, wherever it was put. */
+export const measureLeg = (bones) => between(bones.leftUpperLeg, bones.leftLowerLeg) + between(bones.leftLowerLeg, bones.leftFoot);
+
 /** Body size relative to a 1.75 m adult, measured from hip to ankle and from hip to head, so it does not depend on the pose. */
 export function measureScale(bones) {
-  const leg = between(bones.leftUpperLeg, bones.leftLowerLeg) + between(bones.leftLowerLeg, bones.leftFoot);
+  const leg = measureLeg(bones);
   const torso = between(bones.hips, bones.chest) + between(bones.chest, bones.neck) + between(bones.neck, bones.head);
   return (leg + torso) / 1.42;
 }

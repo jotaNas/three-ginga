@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>three-ginga: clothes and pads that move with the body</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #dfe5ea; font: 16px/1.4 system-ui, sans-serif; color: #17202b; overflow: hidden }
+  canvas { display: block; touch-action: none }
+  .tag { position: fixed; left: 0; top: 0; padding: 4px 10px; border-radius: 4px; background: #fff; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none }
+  form { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center }
+  button { font: inherit; min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: #fff; color: inherit; cursor: pointer }
+  button[aria-pressed=true] { background: #1446b4; color: #fff }
+  p { position: fixed; left: 16px; right: 16px; top: 12px; margin: 0; max-width: 70ch }
+</style>
+<div class="tag" id="a">Without</div><div class="tag" id="b">With</div>
+<p id="note">Loading…</p>
+<form id="menu">
+  <button type="button" data-clip="walk">Walk</button>
+  <button type="button" data-clip="run" aria-pressed="true">Run</button>
+  <button type="button" data-clip="knees">High knees</button>
+  <button type="button" id="turn" aria-pressed="true">Turn around them</button>
+</form>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { findBones } from '../src/index.js';
+import { drape, wrap } from '../src/wear.js';
+
+// Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
+const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe5ea');
+const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 60);
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a94a0', 2.0));
+const sun = new THREE.DirectionalLight('#fff4e0', 2.8);
+sun.position.set(2.5, 6, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.normalBias = 0.02;
+Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3 });
+scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshStandardMaterial({ color: '#c9d1d8' }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+/** A skirt cut around this body, that only the hips move: what comes out of many a modelling program. */
+function skirt(skins, bones, color) {
+  const host = skins[0];
+  const { skeleton } = host;
+  const at = (b) => new THREE.Vector3().setFromMatrixPosition(skeleton.boneInverses[skeleton.bones.indexOf(b)].clone().invert());
+  const [l, r, knee, hips, head] = [bones.leftUpperLeg, bones.rightUpperLeg, bones.leftLowerLeg, bones.hips, bones.head].map(at);
+  const k = l.distanceTo(knee) / 0.42;
+  const middle = l.clone().add(r).multiplyScalar(0.5);
+  const up = head.clone().sub(hips).normalize();
+  const side = l.clone().sub(r).normalize();
+  const front = new THREE.Vector3().crossVectors(side, up);
+  const [rows, sides, top, tall] = [30, 72, 0.085 * k, 0.42 * k];
+  // The outline of the body at each height, seen from above.
+  const wide = Array.from({ length: rows + 1 }, () => Array(sides).fill(0.1 * k));
+  const p = new THREE.Vector3();
+  for (const { geometry } of skins) {
+    for (let i = 0; i < geometry.attributes.position.count; i++) {
+      p.fromBufferAttribute(geometry.attributes.position, i).sub(middle);
+      const y = Math.round(((top - p.dot(up)) / tall) * rows);
+      const far = Math.hypot(p.dot(side), p.dot(front));
+      if (y < 0 || y > rows || far > 0.3 * k) continue;
+      const a = Math.round(((Math.atan2(p.dot(front), p.dot(side)) / (2 * Math.PI) + 1) % 1) * sides);
+      for (const x of [a - 1, a, a + 1]) for (const z of [y - 1, y, y + 1]) if (wide[z]) wide[z][(x + sides) % sides] = Math.max(wide[z][(x + sides) % sides], far);
+    }
+  }
+  // Cloth goes straight over the hollows, and hangs from the widest point.
+  for (let y = 0; y <= rows; y++) {
+    const skin = wide[y].slice();
+    for (let pass = 0; pass < 60; pass++) wide[y] = wide[y].map((x, i, all) => Math.max(skin[i], (all[(i + 1) % sides] + all[(i + sides - 1) % sides]) / 2));
+    if (y) wide[y] = wide[y].map((x, i) => Math.max(x, wide[y - 1][i]));
+  }
+  const P = [], I = [], W = [], X = [];
+  for (let y = 0; y <= rows; y++) {
+    for (let i = 0; i <= sides; i++) {
+      const a = (i / sides) * 2 * Math.PI;
+      const t = y / rows;
+      const far = (wide[y][i % sides] + (0.010 + 0.022 * t) * k) * (1 + 0.035 * t * Math.sin(a * 12));
+      p.copy(middle).addScaledVector(side, Math.cos(a) * far).addScaledVector(front, Math.sin(a) * far).addScaledVector(up, top - tall * t);
+      P.push(p.x, p.y, p.z);
+      I.push(skeleton.bones.indexOf(bones.hips), 0, 0, 0);
+      W.push(1, 0, 0, 0);
+      if (y < rows && i < sides) { const c = y * (sides + 1) + i, d = c + sides + 1; X.push(c, d, c + 1, c + 1, d, d + 1); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(I, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(W, 4));
+  g.setIndex(X);
+  g.computeVertexNormals();
+  const mesh = new THREE.SkinnedMesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.85, side: THREE.DoubleSide }));
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  host.parent.add(mesh);
+  mesh.bind(skeleton, host.bindMatrix);
+  mesh.updateMatrixWorld(true);
+  return mesh;
+}
+
+const gltf = await new GLTFLoader().loadAsync(MODEL);
+const black = () => new THREE.MeshStandardMaterial({ color: '#22252d', roughness: 0.9, side: THREE.DoubleSide });
+const people = [0, 1].map((n) => {
+  const model = clone(gltf.scene);
+  model.position.x = n ? 0.55 : -0.55;
+  scene.add(model);
+  model.updateMatrixWorld(true);
+  const bones = findBones(model);
+  const skins = [];
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = new THREE.MeshStandardMaterial({ color: '#b9c2cb', roughness: 0.7 });
+    o.castShadow = o.receiveShadow = true;
+    o.frustumCulled = false;
+    skins.push(o);
+  });
+  const cloth = skirt(skins, bones, n ? '#ffc61a' : '#9aa6b2');
+  let hem;
+  if (n) {
+    for (const s of ['left', 'right']) {
+      wrap(model, `${s}Knee`, { above: 0.085, below: 0.09, thickness: 0.006, pad: 0.014, material: black() });
+      wrap(model, `${s}Elbow`, { above: 0.06, below: 0.065, thickness: 0.005, pad: 0.010, material: black() });
+      wrap(model, `${s}Wrist`, { above: 0.055, below: -0.005, thickness: 0.004, material: new THREE.MeshStandardMaterial({ color: '#1446b4', roughness: 0.9 }) });
+    }
+    hem = drape(model, cloth);
+  } else {
+    // A tube hung on the bone under the joint.
+    for (const s of ['left', 'right']) {
+      for (const [bone, radius, height] of [['LowerLeg', 0.064, 0.17], ['LowerArm', 0.046, 0.12]]) {
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.95, height, 32, 1, true), black());
+        tube.castShadow = true;
+        const b = bones[s + bone];
+        const to = b.worldToLocal(bones[s + (bone === 'LowerLeg' ? 'Foot' : 'Hand')].getWorldPosition(new THREE.Vector3())).normalize();
+        tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), to);
+        tube.scale.setScalar(1 / b.getWorldScale(new THREE.Vector3()).x);
+        b.add(tube);
+      }
+    }
+    hem = drape(model, cloth, { follow: 0, lag: 0 });
+    cloth.material = hem.was; // only used to measure
+    cloth.customDepthMaterial = undefined;
+  }
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = Object.fromEntries(['walk', 'run', 'idle'].map((k) => [k, mixer.clipAction(gltf.animations.find((c) => c.name === k))]));
+  const legs = ['leftUpperLeg', 'leftLowerLeg', 'rightUpperLeg', 'rightLowerLeg'].map((name) => [name, bones[name], bones[name].quaternion.clone()]);
+  return { model, bones, legs, mixer, actions, hem, tag: document.getElementById(n ? 'b' : 'a'), share: 0 };
+});
+
+let clip = 'run';
+let time = 0;
+let turning = true;
+let around = 0.75;
+const at = new THREE.Vector3();
+const q = new THREE.Quaternion();
+const X = new THREE.Vector3(1, 0, 0);
+/** Turns a bone around the side to side axis of its character. */
+const swing = (model, bone, angle) => {
+  const axis = X.clone().applyQuaternion(model.quaternion).applyQuaternion(bone.parent.getWorldQuaternion(q).invert());
+  bone.quaternion.premultiply(q.setFromAxisAngle(axis, angle));
+  bone.updateMatrixWorld(true);
+};
+function go(name) {
+  const [now, next] = [clip, name].map((c) => (c === 'knees' ? 'idle' : c));
+  for (const p of people) if (now !== next) p.actions[next].reset().play().crossFadeFrom(p.actions[now], 0.25);
+  clip = name;
+  for (const b of document.querySelectorAll('[data-clip]')) b.setAttribute('aria-pressed', b.dataset.clip === name);
+}
+function frame(dt) {
+  time += dt;
+  if (turning) around += dt * 0.35;
+  people.forEach((p, n) => {
+    p.mixer.update(dt);
+    p.model.updateMatrixWorld(true);
+    if (clip === 'knees') {
+      for (const [name, bone, straight] of p.legs) {
+        const up = Math.max(0, Math.sin(time * 6 + (name[0] === 'l' ? 0 : Math.PI)));
+        bone.quaternion.copy(straight);
+        swing(p.model, bone, (name.endsWith('UpperLeg') ? -1.5 : 1.7) * up);
+      }
+    }
+    p.hem.update(dt);
+    p.share += (p.hem.pierced(!!n) - p.share) * Math.min(1, dt * 1.6);
+  });
+  const tall = innerWidth < innerHeight;
+  people.forEach((p, n) => {
+    p.model.rotation.y = around;
+    p.model.position.x = (n ? 1 : -1) * (tall ? 0.42 : 0.55);
+    p.tag.textContent = `${n ? 'With' : 'Without'}: ${Math.round(p.share * 100)}%`;
+  });
+  const low = !tall && innerHeight < 560;
+  camera.position.set(0, 1.25, tall ? 8.2 : low ? 7 : 5.5);
+  camera.lookAt(0, tall ? 0.86 : low ? 1.12 : 1.0, 0);
+  camera.updateMatrixWorld();
+  for (const p of people) {
+    at.copy(p.model.position).setY(1.96).project(camera);
+    p.tag.style.transform = `translate(${((at.x + 1) / 2) * innerWidth}px, ${((1 - at.y) / 2) * innerHeight}px) translate(-50%, -50%)`;
+  }
+}
+for (const p of people) p.actions.run.play();
+document.getElementById('note').textContent = 'How much of the skirt has a leg through it. In grey, the hips move the skirt and the pads are tubes hung on a bone. In yellow, drape() and wrap().';
+for (const b of document.querySelectorAll('[data-clip]')) b.addEventListener('click', () => go(b.dataset.clip));
+document.getElementById('turn').addEventListener('click', (e) => { turning = !turning; e.currentTarget.setAttribute('aria-pressed', turning); });
+document.getElementById('menu').addEventListener('submit', (e) => e.preventDefault());
+const fit = () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+};
+addEventListener('resize', fit);
+fit();
+let last = performance.now();
+let paused = false;
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  if (paused) return;
+  frame(dt);
+  renderer.render(scene, camera);
+});
+window.demo = { go, frame, people, scene, camera, renderer, pause: (v) => (paused = v), set around(v) { around = v; turning = false; }, show: () => renderer.render(scene, camera) };
+</script>
+</html>

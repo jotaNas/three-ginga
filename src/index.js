@@ -1,7 +1,7 @@
 import { Quaternion, Vector3 } from 'three';
-import { findBones, measureScale } from './rig.js';
+import { findBones, measureLeg, measureScale } from './rig.js';
 import { solveTwoBone } from './ik.js';
-import { ANGULAR_LIMITS, RotationInertia, limitFor, speedFor } from './inertia.js';
+import { ANGULAR_LIMITS, LONG, RotationInertia, limitFor, speedFor } from './inertia.js';
 import { applyMove, checkMove, findFootHeight, findHeading } from './move.js';
 import { BallContact } from './props.js';
 import { Hold, makePalm } from './hold.js';
@@ -11,7 +11,11 @@ import { Plant, readSole } from './plant.js';
 import { Floor } from './surface.js';
 import { Strike } from './strike.js';
 import { SelfContact } from './self.js';
+import { Feet, SlideMeter } from './feet.js';
+import { Weight } from './weight.js';
+import { Rest } from './rest.js';
 import { ContactState, measureOverlap, resolveContacts } from './contact.js';
+import { writeReport } from './report.js';
 
 export { findBones, normaliseBoneName } from './rig.js';
 export { solveTwoBone } from './ik.js';
@@ -24,6 +28,9 @@ export { Plant } from './plant.js';
 export { PARTS } from './surface.js';
 export { FOOT_PARTS } from './strike.js';
 export { sampleKeys } from './move.js';
+export { WEIGHT } from './weight.js';
+export { Rest } from './rest.js';
+export { VERSION } from './report.js';
 
 const LIMBS = [
   ['leftUpperArm', 'leftLowerArm', 'leftHand'],
@@ -31,6 +38,7 @@ const LIMBS = [
   ['leftUpperLeg', 'leftLowerLeg', 'leftFoot'],
   ['rightUpperLeg', 'rightLowerLeg', 'rightFoot'],
 ];
+const DEFAULTS = { contact: true, self: true, inertia: true, strikes: 'auto', swept: true, iterations: 3, slide: 9, margin: 0.01, attack: 38, release: 9, fade: 0.075, ease: 60, ground: null, joints: false, feet: false, weight: 0 };
 const LIMB_OF = { leftHand: 0, rightHand: 1, leftFoot: 2, rightFoot: 3 };
 const TIPS = Object.keys(LIMB_OF);
 const target = new Vector3();
@@ -38,15 +46,33 @@ const local = new Vector3();
 const parentQ = new Quaternion();
 const parentS = new Vector3();
 
+/**
+ * Takes a correction to where it should be, `share` of the way on each frame. A small one that turns back goes slower:
+ * two bodies that push each other back and forth would tremble. `calm`: what is left of that share when nobody moves, and `slow`, in metres,
+ * what is allowed on top of it.
+ */
+function follow(shown, wanted, last, share, small, calm, slow) {
+  target.subVectors(wanted, shown);
+  const far = target.length();
+  if (share < 1 && far < small && target.dot(last) < 0) share *= 0.35;
+  last.copy(target);
+  if (far > 0) shown.addScaledVector(target, Math.min(share, share * calm + slow / far));
+}
+
 /** One character. Get it from {@link Ginga#add}. */
 export class Body {
   constructor(model, options = {}) {
     this.model = model;
     this.enabled = true;
+    /** @internal Whether it is shrunk to nothing on this frame, as when it appears or goes away. There is no pose to correct. */
+    this.gone = false;
     model.updateWorldMatrix(true, true);
     this.bones = findBones(model, options.bones);
+    /** @internal What the size is compared with, to notice that the model was scaled. */
+    this.leg = measureLeg(this.bones);
+    this.volume = Math.abs(this.bones.hips.matrixWorld.determinant());
+    if (!(this.volume > 0 && this.leg > 0)) throw new Error('three-ginga: the scale of the model is 0, so there is nothing to measure. add() it at a size that can be seen, and shrink it afterwards');
     this.scale = options.scale ?? measureScale(this.bones);
-    this.contact = new ContactState(this.bones, this.scale, options.yields ?? 1);
     this.heading = findHeading(model, this.bones);
     this.footHeight = findFootHeight(model, this.bones);
     this.goals = [];
@@ -56,7 +82,17 @@ export class Body {
     this.playing = null;
     this.posing = null;
     this.self = new SelfContact(this, options);
+    this.contact = new ContactState(this.bones, this.scale, options.yields ?? 1, this.self);
     this.soles = { leftFoot: readSole(this, 'leftFoot'), rightFoot: readSole(this, 'rightFoot') };
+    /** Set it to false while the feet have another job, such as swimming or riding. Only matters with `options.feet`. */
+    this.feet = true;
+    /** @internal Made when first needed. */
+    this.steps = null;
+    this.sway = null;
+    this.slide = null;
+    this.resting = null;
+    /** @internal Limbs that a goal, a blow or a hold is moving on this frame, in the order of LIMBS. */
+    this.busy = [false, false, false, false];
     /** @internal Made when first needed. */
     this.palms = null;
     // Every bone we may write to, with the pose the animation gave and the pose we left there.
@@ -157,12 +193,33 @@ export class Body {
     return loose;
   }
 
+  /**
+   * Call it when the character has fallen and is on the ground. The arms and legs that the animation left in the air go down with their own weight.
+   * It needs `options.ground`. Call `release()` on what it returns when the character gets up.
+   * @param {{fadeOut?: number}} [options]
+   * @returns {Rest}
+   */
+  rest(options) {
+    this.resting?.release();
+    return (this.resting = new Rest(this, options));
+  }
+
+  /**
+   * Metres the feet that are on the ground slid over it since the last call, in the pose being shown. Call it once per frame, after `ginga.update()`.
+   * @param {number} [ground] height of the ground
+   */
+  footSlide(ground = 0) {
+    this.model.updateWorldMatrix(true, true);
+    return (this.slide ??= new SlideMeter(this)).measure(ground);
+  }
+
   /** Call it when the character is moved on purpose (respawn, cut), so that the jump is not smoothed. */
   teleport() {
+    this.steps?.reset();
+    this.sway?.reset();
+    this.slide = null;
     for (const e of this.ledger) e.inertia.reset();
-    const { shown } = this.contact;
-    shown.root.set(0, 0, 0);
-    for (const l of shown.limbs) l.set(0, 0, 0);
+    this.contact.reset();
     this.self.reset();
     this.legs?.reset();
     for (const s of this.strikers) s?.reset();
@@ -177,8 +234,11 @@ export class Body {
 
   /** Depth in metres of the worst overlap with another body, in the pose being shown. */
   overlap(other) {
-    this.model.updateWorldMatrix(true, true);
-    other.model.updateWorldMatrix(true, true);
+    for (const b of [this, other]) {
+      if (!b._look()) return 0;
+      b.model.updateWorldMatrix(true, true);
+      b._fit();
+    }
     return measureOverlap(this.contact, other.contact);
   }
 
@@ -188,6 +248,7 @@ export class Body {
    */
   selfOverlap() {
     this.model.updateWorldMatrix(true, true);
+    this._fit();
     return this.self.measure();
   }
 
@@ -211,6 +272,27 @@ export class Body {
     const p = this.bones.hips.position;
     if (this.hips.left && p.equals(this.hips.left)) p.copy(this.hips.raw);
     else this.hips.raw.copy(p);
+  }
+
+  /** @internal Reads whether there is somebody to see. */
+  _look() {
+    this.bones.hips.updateWorldMatrix(true, false);
+    this.gone = !(Math.abs(this.bones.hips.matrixWorld.determinant()) > 1e-12 * this.volume);
+    return !this.gone;
+  }
+
+  /** @internal The model may be scaled at any time, itself or anything above it: what was measured in metres goes with it. */
+  _fit() {
+    const leg = measureLeg(this.bones);
+    const r = leg / this.leg;
+    if (Math.abs(r - 1) < 0.005) return;
+    this.leg = leg;
+    this.scale *= r;
+    this.footHeight *= r;
+    for (const sole of Object.values(this.soles)) sole.point.multiplyScalar(r);
+    this.self.resize(r);
+    this.contact.resize(r);
+    this.steps?.resize(r);
   }
 
   /** @internal */
@@ -246,13 +328,17 @@ export class Body {
   }
 
   /** @internal */
-  _applyContact(attack, ground) {
-    const { total, shown } = this.contact;
+  _applyContact(attack, ground, step) {
+    const { total, shown, turn, firm, calm, stir, pushed } = this.contact;
     const k = this.scale;
+    // Between two things that both push it back, an arm or a body would go from one to the other for ever. What goes on changing while
+    // everybody is still has no answer, and dies out. What moves slowly is still followed.
+    const least = pushed ? 1 - 0.97 * calm : 1;
+    const slow = stir * step;
     // What was wanted already fades by itself, so it is followed at the same pace both ways.
-    const follow = (now, want) => now.lerp(want, attack);
-    follow(shown.root, total.root.clampLength(0, 0.2 * k));
-    total.limbs.forEach((l, i) => follow(shown.limbs[i], l.clampLength(0, 0.4 * k)));
+    follow(shown.root, total.root.clampLength(0, 0.2 * k), turn.root, attack, 0.05 * k, least, slow);
+    // A hand that was stopped by another stops on that frame: easing it would let it go through first.
+    total.limbs.forEach((l, i) => follow(shown.limbs[i], l.clampLength(0, 0.4 * k), turn.limbs[i], firm[i] ? 1 : attack, 0.02 * k, firm[i] ? 1 : least, slow));
     const visible = (0.002 * k) ** 2;
     if (shown.root.lengthSq() > visible) {
       const { hips } = this.bones;
@@ -293,6 +379,7 @@ export class Ginga {
    * @param {boolean} [options.inertia] keep bones from jumping when the clip changes
    * @param {'auto'|'asked'} [options.strikes] which fast movements keep their speed: `'auto'` finds the punches and kicks of a recorded animation,
    *   `'asked'` only the limbs given to `body.strike()`. Use `'asked'` when the poses are made by code
+   * @param {boolean} [options.swept] follow the arms from one frame to the next, so that two hands never change sides between them, whatever the frame rate
    * @param {number} [options.iterations] contact rounds per frame
    * @param {number} [options.margin] metres of air left between two adults; follows the size of the characters
    * @param {number} [options.attack] how fast a correction comes in, per second
@@ -301,10 +388,13 @@ export class Ginga {
    * @param {number} [options.ease] how fast the correction of a hand may speed up or stop, in metres per second squared; 0 turns it off
    * @param {boolean|Object<string, number>} [options.joints] stop elbows, knees, hips, shoulders, trunk and ankles where a person stops; or your own degrees, see `JOINT_RANGES`
    * @param {number|null} [options.ground] height the feet are not pushed below, or null
+   * @param {boolean} [options.feet] keep a foot that is on the ground where it landed. Needs `ground`
+   * @param {number|boolean} [options.weight] 0 to 1: how much the trunk, the arms and the head swing with their own weight
    */
   constructor(options = {}) {
     if (!Quaternion.prototype.invert) throw new Error('three-ginga: this version of three.js is too old. It needs 0.137 or later');
-    this.options = { contact: true, self: true, inertia: true, strikes: 'auto', iterations: 3, slide: 9, margin: 0.01, attack: 38, release: 9, fade: 0.075, ease: 60, ground: null, joints: false, ...options };
+    this.options = { ...DEFAULTS, ...options };
+    if (this.options.feet && this.options.ground === null) throw new Error('three-ginga: `feet` needs `ground`, the height of the floor');
     /** @type {Body[]} */
     this.bodies = [];
     /** @type {{object: import('three').Object3D, radius: number}[]} */
@@ -314,12 +404,16 @@ export class Ginga {
     /** @type {Plant[]} */
     this.plants = [];
     this.floor = new Floor(() => this.options.ground);
+    /** @internal Limbs that would have gone through somebody, and the side each one came from. */
+    this.stops = [];
     /** Capsule pairs that were overlapping before the last correction. */
     this.contacts = 0;
+    /** @internal Seconds between two updates, on average. */
+    this.pace = 0;
   }
 
   /**
-   * @param {import('three').Object3D} model a rigged humanoid, already in the scene and at its final size
+   * @param {import('three').Object3D} model a rigged humanoid, already in the scene. It may be scaled later
    * @param {{bones?: Object<string, import('three').Object3D|string>, scale?: number, yields?: number, hands?: boolean}} [options]
    *   `yields`: how much this character gives way. 1 is an even share, close to 0 makes everybody else go around it
    */
@@ -431,11 +525,28 @@ export class Ginga {
     if (i >= 0) this.bodies.splice(i, 1);
   }
 
+  /**
+   * What somebody else needs to see the same problem: versions, options, frame rate, and the height and the scale of each character.
+   * For an issue: `console.log(ginga.report())`.
+   * @returns {string}
+   */
+  report() {
+    return writeReport(this, DEFAULTS);
+  }
+
   update(dt) {
     const o = this.options;
-    const active = this.bodies.filter((b) => b.enabled);
-    const step = Math.min(Math.max(dt, 0), 1 / 20);
-    for (const b of active) {
+    const active = [];
+    const step = Math.min(Math.max(dt, 0), 1 / 10);
+    if (dt > 0) this.pace += (dt - this.pace) * (this.pace ? 0.05 : 1);
+    for (const b of this.bodies) {
+      if (!b._look() || !b.enabled) {
+        if (b.gone) b.teleport();
+        b.goals.length = 0;
+        b.blows.fill(null);
+        continue;
+      }
+      active.push(b);
       b._restore();
       let loose = 1;
       if (b.playing || b.posing) {
@@ -444,9 +555,18 @@ export class Ginga {
       }
       if (o.inertia && step > 0) {
         const fade = Math.exp(-step / o.fade);
-        for (const e of b.ledger) e.inertia.apply(e.bone.quaternion, step, fade, loose, b._strikes(e, o.strikes === 'asked'));
+        // With few frames, a limb that was moving is let through as one: a joint that stays behind takes the hand somewhere else.
+        const moving = [false, false, false, false, false];
+        if (step > LONG) for (const e of b.ledger) if (e.inertia.moving) moving[e.limb + 1] = true;
+        for (const e of b.ledger) e.inertia.apply(e.bone.quaternion, step, fade, loose, b._strikes(e, o.strikes === 'asked') ?? (moving[e.limb + 1] || undefined));
       }
       b.model.updateWorldMatrix(true, true);
+      b._fit();
+      b.busy = [0, 1, 2, 3].map((l) => !!b.blows[l] || b.goals.some(([limb, , , , w]) => limb === l && w > 0.02));
+      if (o.weight) {
+        for (const h of this.holds) for (const p of h.palms) if (p.body === b && h.phase > 0) b.busy[p.limb] = true;
+        (b.sway ??= new Weight(b)).solve(step, Math.min(1, +o.weight), b.busy.map((x) => x || !!b.resting));
+      } else b.sway?.reset();
       if (o.joints) limitJoints(b, o.joints === true ? JOINT_RANGES : { ...JOINT_RANGES, ...o.joints }, o.ground);
       b._applyGoals();
       b._applyBlows(o.ground);
@@ -461,13 +581,26 @@ export class Ginga {
       q.body.contact.held[q.limb] = p.body.contact;
     }
     if (o.contact) {
-      this.contacts = resolveContacts(active.map((b) => b.contact), o, step);
+      this.contacts = resolveContacts(active.map((b) => b.contact), o, step, this.stops);
       const attack = 1 - Math.exp(-step * o.attack);
-      for (const b of active) b._applyContact(attack, o.ground);
+      for (const b of active) b._applyContact(attack, o.ground, step);
+    } else {
+      for (const { contact } of active) {
+        contact.read(true);
+        contact.watch(step);
+      }
     }
     if (this.balls.length) {
       for (const ball of this.balls) ball.object.updateWorldMatrix(true, false);
       for (const b of active) (b.legs ??= new BallContact(b)).solve(step, this.balls, o.ground);
+    }
+    if (o.ground !== null) {
+      for (const b of active) {
+        if (b.resting && !b.resting.solve(step, o.ground)) b.resting = null;
+        if (!o.feet) continue;
+        const legs = b.busy.map((x, i) => x || !b.feet || !!b.resting || this.plants.some((p) => p.body === b && p.foot === b.bones[LIMBS[i][2]]));
+        (b.steps ??= new Feet(b)).solve(step, o.ground, legs);
+      }
     }
     // After the contact, which may have moved the bodies.
     if (this.plants.length) this.plants = this.plants.filter((p) => p.solve(step));
@@ -481,16 +614,20 @@ export class Ginga {
     const busy = new Set();
     if (this.holds.length) solveHolds(false);
     // Last, so that nothing after it can put an arm back inside.
-    if (o.self) for (const b of active) b.self.solve(step, 10, o.slide);
+    if (o.self) for (const b of active) b.self.solve(step, 10, o.slide, b.contact.calm, b.contact.stir);
     else for (const b of active) b.self.reset();
     // A palm on the body itself. The self-contact would take it off again.
     if (this.holds.some((h) => h.own)) solveHolds(true);
-    if (o.ease) for (const b of active) for (const p of b.hands) p.settle(step, o.ease, o.self, busy.has(p.hand));
+    if (o.ease) for (const b of active) for (const p of b.hands) p.settle(step, o.ease, o.self, busy.has(p.hand), b.contact.firm[p.limb]);
     if (o.ground !== null) {
       for (const b of active) for (const p of b.hands) p.above(this.floor, step);
     }
     for (const b of active) b._applyBlows(o.ground, true);
     for (const h of this.holds) h.measure(step, o.self);
-    for (const b of active) b._commit();
+    for (const b of this.bodies) if (!active.includes(b)) b.contact.reset();
+    for (const b of active) {
+      b._commit();
+      if (o.contact) b.contact.keep();
+    }
   }
 }

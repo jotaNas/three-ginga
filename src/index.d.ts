@@ -35,6 +35,11 @@ export interface GingaOptions {
    * `'asked'`: only the limbs given to `body.strike()`. Use it when the poses are made by code. Default 'auto'.
    */
   strikes?: 'auto' | 'asked';
+  /**
+   * Follow the arms from the last frame shown to this one, so that two hands never change sides between them, whatever the frame rate.
+   * Default true.
+   */
+  swept?: boolean;
   /** Contact rounds per frame. Default 3. */
   iterations?: number;
   /** Metres of air left between two adults. Follows the size of the characters. Default 0.01. */
@@ -49,12 +54,16 @@ export interface GingaOptions {
   ease?: number;
   /** Height of a flat ground. Feet are not pushed below it and hands never go under it. Default null: no ground. */
   ground?: number | null;
+  /** Keep a foot that is on the ground where it landed, and fit the stride to the speed. Needs `ground`. Default false. */
+  feet?: boolean;
+  /** 0 to 1: how much the trunk, the arms and the head swing with their own weight. Default 0. */
+  weight?: number | boolean;
 }
 
 export interface BodyOptions {
   /** Bones the names cannot tell: a bone, or its exact name. */
   bones?: Partial<Record<BoneRole, Object3D | string>>;
-  /** Size relative to a 1.75 m adult. Measured from the skeleton when left out. */
+  /** Size relative to a 1.75 m adult. Measured from the skeleton when left out. The model may be scaled later: it is measured again. */
   scale?: number;
   /** How much this character gives way. 1 is an even share, close to 0 makes everybody else go around it. */
   yields?: number;
@@ -98,6 +107,7 @@ export interface Ball {
 export class Body {
   readonly model: Object3D;
   readonly bones: Record<BoneRole, Object3D>;
+  /** Size relative to a 1.75 m adult, now. */
   readonly scale: number;
   enabled: boolean;
   /** Asks a hand or a foot to touch a world point this frame. */
@@ -118,7 +128,23 @@ export class Body {
   selfOverlap(): { hand: number; forearm: number; upperArm: number; arms: number };
   /** Depth in metres of the feet and shins inside a ball. */
   ballOverlap(ball: Ball): number;
+  /** False while the feet have another job, such as swimming or riding. Only matters with `options.feet`. Default true. */
+  feet: boolean;
+  /** Metres the feet on the ground slid since the last call. Once per frame, after `ginga.update()`. */
+  footSlide(ground?: number): number;
+  /** Call it when the character has fallen: the arms and legs left in the air go down with their own weight. Needs `options.ground`. */
+  rest(options?: { fadeOut?: number }): Rest;
 }
+
+/** Somebody who is on the ground after a fall. */
+export class Rest {
+  /** 0 to 1: how much of it is being shown. */
+  readonly weight: number;
+  /** Gets up: the pose of the animation comes back, over `fadeOut`, 0.25 s by default. */
+  release(): void;
+}
+/** By part: swings per second, damping (1 does not swing back) and how much it keeps up with the speed of the animation. Change it before `add()`. */
+export const WEIGHT: Record<'chest' | 'neck' | 'head' | 'UpperArm' | 'LowerArm' | 'Hand', [swings: number, damping: number, keeps: number]>;
 
 export type FootPart = 'instep' | 'inside' | 'outside' | 'toe' | 'heel' | 'sole';
 export const FOOT_PARTS: Record<FootPart, [number, number, number]>;
@@ -255,7 +281,11 @@ export class Ginga {
   remove(body: Body): void;
   /** Once per frame, after every AnimationMixer and before rendering. */
   update(dt: number): void;
+  /** Versions, options, frame rate, and the height and the scale of each character, as text. For an issue: `console.log(ginga.report())`. */
+  report(): string;
 }
+/** The version of this library. */
+export const VERSION: string;
 
 export function solveTwoBone(upper: Object3D, lower: Object3D, tip: Object3D, target: Vector3, weight?: number): void;
 export function findBones(root: Object3D, overrides?: BodyOptions['bones']): Record<BoneRole, Object3D>;
