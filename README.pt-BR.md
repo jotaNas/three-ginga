@@ -9,7 +9,7 @@ Motores de física mantêm o personagem fora das paredes com uma cápsula em vol
 A three-ginga é uma camada fina que roda depois das animações e antes de desenhar:
 
 - **Contato.** Tronco, braços e pernas de personagens diferentes param na superfície um do outro. Cotovelos e joelhos dobram para abrir espaço.
-- **Com qualquer número de quadros.** Duas mãos que batem não trocam de lado entre um quadro e o seguinte.
+- **Também com poucos quadros.** Duas mãos que batem param uma na outra, mesmo quando trocariam de lado entre um quadro e o seguinte.
 - **De qualquer tamanho.** Alto ao lado de baixo, magro ao lado de forte, com a escala mudada antes ou depois: a distância vem dos ossos e da pele de cada um.
 - **Inércia.** Trocar de animação nunca faz um osso dar um tranco. Movimento suave passa sem atraso.
 - **Alcance.** Leva a mão ou o pé a um ponto do cenário, como uma bola ou uma maçaneta.
@@ -79,7 +79,7 @@ Todas as opções, as medições e os limites estão no [README em inglês](READ
 
 A 15 quadros por segundo, uma mão rápida anda uns 25 cm de um quadro para o outro. As palmas podem trocar de lado sem que nenhum quadro mostre uma dentro da outra. Por isso o contato acompanha o caminho desde a última pose mostrada: o que ia atravessar para onde encostou, do lado de onde veio.
 
-Na mesma batida, começando em momentos diferentes do quadro, a 15 por segundo: na versão 0.13 as palmas trocavam de lado em 15 de 24 vezes, e só em 3 aparecia um quadro com elas juntas. Agora trocam em nenhuma e aparecem juntas nas 24. A 60 por segundo também trocavam, nas 24.
+Na mesma batida, começando em momentos diferentes do quadro, na versão 0.13 as palmas trocavam de lado em 24 de 24 vezes a 60 por segundo e em 22 de 24 a 15. Agora, em nenhuma a 60 e em 1 a 15.
 
 ## Alto, baixo e largo
 

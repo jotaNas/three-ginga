@@ -38,7 +38,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { Ginga, solveTwoBone } from '../src/index.js';
+import { Ginga } from '../src/index.js';
 
 // Xbot is a Mixamo character from the three.js examples. It is loaded from there and is not part of this repository.
 const MODEL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
@@ -78,7 +78,7 @@ function highFive() {
   const model = clone(gltf.scene);
   model.updateMatrixWorld(true);
   const bones = ARM.map((n) => model.getObjectByName(n));
-  const rest = bones.map((b) => b.quaternion.clone());
+  const rest = bones.map((b) => b.getWorldQuaternion(new THREE.Quaternion()));
   const hand = bones[2].getWorldQuaternion(new THREE.Quaternion());
   // In the pose of the file the hand points to the side with the palm down. Hanging, the fingers point down; raised, they point up and the palm ahead.
   const [x, y, z] = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
@@ -108,16 +108,38 @@ function highFive() {
     const home = smooth((t - away) / (0.45 * (end - away)));
     return [new THREE.Vector3(hit.x + (down.x - hit.x) * home - 0.1 * Math.sin(Math.PI * k), hit.y + (down.y - hit.y) * k, hit.z + (0.3 - hit.z) * home + (down.z - 0.3) * k), 1 - k];
   };
+  // An elbow is a hinge: it stays behind an arm that hangs and below one that is raised, and the forearm folds to one side only.
+  const shoulder = worldOf(bones[0]);
+  const upper = shoulder.distanceTo(worldOf(bones[1]));
+  const lower = worldOf(bones[1]).distanceTo(worldOf(bones[2]));
+  // In the pose of the file the arm points to -x and folds forwards, around y.
+  const frame = (along, hinge) => basis(along.clone().negate(), hinge, along.clone().negate().cross(hinge));
+  const bend = (point, raise, palm) => {
+    const way = point.clone().sub(shoulder);
+    const far = Math.min(way.length(), 0.985 * (upper + lower));
+    way.normalize();
+    const side = new THREE.Vector3(-0.2, 0, -1).lerp(new THREE.Vector3(-0.35, -1, 0), raise);
+    side.addScaledVector(way, -side.dot(way)).normalize();
+    const cos = (upper ** 2 + far ** 2 - lower ** 2) / (2 * upper * far);
+    const toElbow = way.clone().multiplyScalar(cos).addScaledVector(side, Math.sqrt(1 - cos * cos));
+    const toHand = way.clone().multiplyScalar(far).addScaledVector(toElbow, -upper).normalize();
+    const hinge = toElbow.clone().cross(toHand).normalize();
+    const world = [frame(toElbow, hinge).multiply(rest[0]), frame(toHand, hinge).multiply(rest[1]), palm];
+    // The forearm takes part of the turn of the palm, as the two bones in it do.
+    const turn = palm.clone().multiply(world[1].clone().multiply(rest[1].clone().invert()).multiply(hand).invert());
+    const twist = 2 * Math.atan2(new THREE.Vector3(turn.x, turn.y, turn.z).dot(toHand), turn.w);
+    world[1].premultiply(new THREE.Quaternion().setFromAxisAngle(toHand, 0.6 * Math.atan2(Math.sin(twist), Math.cos(twist))));
+    let parent = bones[0].parent.getWorldQuaternion(new THREE.Quaternion());
+    bones.forEach((b, i) => {
+      b.quaternion.copy(parent.invert()).multiply(world[i]);
+      parent = world[i].clone();
+    });
+  };
   const times = [];
   const values = bones.map(() => []);
   for (let t = 0; t <= 1.6; t += 1 / 120) {
-    bones.forEach((b, i) => b.quaternion.copy(rest[i]));
-    model.updateMatrixWorld(true);
     const [point, raise] = at(t);
-    // First down, so that the elbow bends to where an elbow bends.
-    solveTwoBone(...bones, down);
-    solveTwoBone(...bones, point);
-    bones[2].quaternion.copy(bones[1].getWorldQuaternion(new THREE.Quaternion()).invert()).multiply(hanging.clone().slerp(raised, raise));
+    bend(point, raise, hanging.clone().slerp(raised, raise));
     times.push(t);
     bones.forEach((b, i) => values[i].push(...b.quaternion.toArray()));
   }

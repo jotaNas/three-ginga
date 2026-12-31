@@ -29,7 +29,7 @@ Physics engines keep a character out of the walls with one capsule around the wh
 three-ginga is a thin layer that runs after your animations and before the render:
 
 - **Contact.** Bodies, arms and legs of different characters stop at each other's surface. Elbows and knees bend to make room.
-- **At any frame rate.** Two hands that clap do not swap sides between one frame and the next.
+- **At low frame rates too.** Two hands that clap stop at each other, even when they would swap sides between one frame and the next.
 - **Any size.** Tall next to short, slim next to stocky, scaled before or after: the distance comes from the bones and the skin of each one.
 - **Inertia.** A change of clip never makes a bone jump. Smooth motion goes through with no delay.
 - **Reach.** Puts a hand or a foot on a point in the world, such as a ball or a door handle.
@@ -427,10 +427,12 @@ Measured with the clip of the demo, which takes each hand 3, 10 or 16 cm past th
 
 | Claps, of 24 | 60 fps | 30 fps | 15 fps |
 |---|---|---|---|
-| The palms swap sides, in 0.13 | 24 | 24 | 15 |
-| The palms swap sides, now | 0 | 0 | 0 |
-| Some frame shows the palms together, in 0.13 | 24 | 18 | 3 |
-| Some frame shows the palms together, now | 24 | 24 | 24 |
+| The palms swap sides, in 0.13 | 24 | 23 | 22 |
+| The palms swap sides, now | 0 | 0 | 1 |
+| Some frame shows the palms together, in 0.13 | 24 | 16 | 16 |
+| Some frame shows the palms together, now | 24 | 24 | 23 |
+
+With the two of them 10 cm closer, which bends the arms more, 3, 2 and 5 of 24 still swap for a frame or two, nearly all with the clip that goes 16 cm too far. In 0.13, all 24 did at the three rates.
 
 - **It stops a hand, it does not aim it.** For a clap that has to land palm on palm, use `ginga.hold()`.
 - **A swing of 0.15 s or less** is softened by the inertia and may still go by. Call `body.strike('rightHand')` on the frames of the swing.
